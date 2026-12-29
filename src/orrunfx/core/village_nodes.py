@@ -208,7 +208,7 @@ def _ways(o) -> Geometry:
 @geo_node("village_build", "Build Village", options={
           "detail": pick("Detail", VT.LEVELS, "by distance", "by distance: stones and straw near the camera, plain walls and roofs far from it; hero: rooms, furniture and all, for a few houses"),
           "near": num("Stone Detail Distance", VT.NEAR, 0.0, 1e6, (0.0, 1000.0), "m", "Buildings closer than this to the camera show every stone", 5.0, 0), "from_camera": flag("Use Camera", True, "Off: from the middle of the village, so that nothing changes as the camera moves"),
-          "inside": text("Interior Building", "", "Names of buildings with their rooms made and furnished: tavern 1, house 3", 2000), **AGE,
+          "inside": text("Furnished Buildings", "", "Names of buildings with their rooms made and furnished: tavern 1, house 3", 2000), **AGE,
           "uneven": num("Age Variation", 0.3, 0.0, 1.0, (0.0, 1.0), help="0: all as old; 1: some new among ruins"), "open": OPEN, "fine": num("Detail Scale", 1.0, 0.1, 4.0, (0.3, 2.0), help="How finely the stones, boards and straw are made", dec=2),
           "ground": pick("Ground", ("patch", "whole", "none"), "patch", "patch: the trodden earth of streets and yards on top of your land; whole: all the ground of the village; none"),
           "props": flag("Props", True, "Casks, wood, troughs and benches at the houses"), "furnished": flag("Furnished", True, "Rooms one goes into get their furniture"),

@@ -44,7 +44,8 @@ def minor_step(step: int) -> int:
 
 class TimelineWidget(QWidget):
     valueChanged = Signal(int)  # playhead moved by the user
-    rangeChanged = Signal(int, int)  # playback in/out moved by the user
+    rangeChanged = Signal(int, int)  # playback in/out moved
+    rangeSet = Signal()  # a drag of the in or out mark was let go
     soundMoved = Signal(str, float)  # a sound dragged this many frames
     soundMenu = Signal(str, QPoint)  # right-click on a sound, at this place on the screen
     markerActivated = Signal(int)  # double-click: add or rename a marker at this frame
@@ -320,7 +321,9 @@ class TimelineWidget(QWidget):
                 self.soundMoved.emit(who, b - a)
             self.update()
             return
-        self._drag = None
+        was, self._drag = self._drag, None
+        if was in ("in", "out"):
+            self.rangeSet.emit()
 
     def mouseDoubleClickEvent(self, e):
         m = self.marker_at(e.position().x(), e.position().y())

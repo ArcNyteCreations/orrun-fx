@@ -70,7 +70,7 @@ def test_selecting_a_node_shows_its_handles_and_chips(app, window):
     assert w.viewport.handles == []
     w._on_graph_node("xf")
     assert [g.name for g in w.viewport.handles] == ["translate"]
-    assert [b.text() for b in w.handle_buttons] == ["Translate", "Rotate", "Scale", "Pivot"]
+    assert [b.text() for b in w.handle_buttons] == ["Location", "Rotation", "Scale", "Pivot"]
     assert w.handle_bar.isVisible()
     w.handle_buttons[1].click()
     assert w.viewport.handles[0].desc["kind"] == "rotate"

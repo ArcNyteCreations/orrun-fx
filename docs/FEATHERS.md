@@ -19,7 +19,7 @@ Commands: `add_feathers`, `add_wing`, and `groom_stroke` on a Feather Paint node
 |---|---|
 | Feather Shape | One type of feather, from numbers or from curves you draw: the shaft and an edge on each side, two edges, or one closed outline. Short lines from the shaft outwards show how the barbs run |
 | Trace Feather | One type of feather from a picture of a real one: outline, shaft and colours |
-| Curves from Splines | Turns what you draw in Curve mode (Field Splines) into curves for Feather Shape and Main Feathers |
+| Curves from Splines | Turns what you draw in Curve mode (Splines) into curves for Feather Shape and Main Feathers |
 | Feather Types | Gives each feather on a body its type: by chance, as a blend, or by row |
 | Feather Paint | Strokes that say where each type grows |
 | Main Feathers | The few feathers that shape a wing, set along an arm |
@@ -29,7 +29,7 @@ Commands: `add_feathers`, `add_wing`, and `groom_stroke` on a Feather Paint node
 | Feather Strands | Makes the barbs. Wire it last |
 
 A usual chain: Hair Roots > Groom Hair (Feather) > Feather Types > Feather Layering > Feather Strands. For a wing: Main Feathers > Feathers Between >
-Feather Types (by layer, Keep length on) > Feather Layering > Feather Strands. Wind (Fiber Solver) goes before Feather Layering.
+Feather Types (by layer, Keep length on) > Feather Layering > Feather Strands. Wind (Hair Dynamics) goes before Feather Layering.
 
 ## Drawing and tracing
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Rig mode's bone tools (hands-on R2a): Build, Pose and Weights as sub-tools of Rig mode (1, 2, 3).
+"""Rig mode's bone tools (hands-on R2a): Edit, Pose and Weights as sub-tools of Rig mode (1, 2, 3).
 
-- **Build** (1): **E**, then click a limb: a bone from the picked bone's tail (or, with none picked, two clicks:
+- **Edit** (1): **E**, then click a limb: a bone from the picked bone's tail (or, with none picked, two clicks:
   head then tail) to the middle of the limb behind the click. **E** and drag along a limb: a chain of bones down
   its middle. A side (+x: ``.L``) on a symmetric model makes the other side too. **Shift+I** puts an IK chain on
   the picked bone, **M** mirrors it, **X** removes it (its children hang on its parent).
@@ -38,7 +38,7 @@ from ..rig import spec as S
 TOOLS = ("build", "pose", "weights")
 DAB_STEP = 0.35  # a drag lays a dab each time it travels this share of the brush radius
 WEIGHT_DOTS = 1500  # surface samples drawn per soft model
-TOOL_WORDS = {"build": "Build", "pose": "Pose", "weights": "Weights"}
+TOOL_WORDS = {"build": "Edit", "pose": "Pose", "weights": "Weights"}
 BONE_PICK_PX = 10.0
 STROKE_PX = 14.0  # a press that travels further than this lays a chain
 
@@ -69,8 +69,7 @@ class BoneTools:
     bone_head: dict | None = None  # a root bone's first click, as rig_medial answers it
     bone_head_pos: QPointF | None = None
     stroke: dict | None = None  # {"press", "rays", "pts"}
-    bone_wanted: bool = False  # Bone was pressed before the Rig node was there
-    bone_single: bool = False  # Add > Armature waits for it: one bone is made by itself
+    bone_more: bool = False  # a bone is being made: the next click then draws one from its tail
     bone_why: str = ""  # why the last click made no bone
     bone_drag: dict | None = None  # {"bone" | "ik", "press", "now", "value"}
     wpaint: dict | None = None  # a weight drag: {"op", "dabs": [rest points], "last"}
@@ -87,8 +86,11 @@ class BoneTools:
         placing: bool
         overlay: Any
         body_of_part: Any
+        root: Any
+        ready: Any
         row: Any
         joint_at: Any
+        _told: set
 
         @property
         def view(self) -> Any: ...
@@ -104,6 +106,8 @@ class BoneTools:
         def _xy(self, pts) -> list[QPointF] | None: ...
         def _pick(self, pos: QPointF, mode: str) -> str | None: ...
         def _project(self, pts) -> tuple[np.ndarray, np.ndarray]: ...
+        def _carry(self) -> np.ndarray: ...
+        def _ray(self, pos: QPointF) -> tuple[np.ndarray, np.ndarray]: ...
         def _unit_px(self, at: np.ndarray) -> float: ...
         def _tag(self, p: QPainter, text: str, at: QPointF, live: bool, swatch: str | None = None,
                  strong: bool = False) -> QRectF: ...  # fmt: skip
@@ -161,7 +165,7 @@ class BoneTools:
         self.stroke = None
         self.bone_drag = None
         self.placing = False
-        self.win.notice({"build": "Build · E then click a limb for a bone, or drag along it for a chain · "
+        self.win.notice({"build": "Edit · E then click a limb for a bone, or drag along it for a chain · "
                                   "Shift+I IK · M mirror",
                          "pose": "Pose · drag a bone to turn it, an IK end to move its target · F IK/FK · I key",
                          "weights": "Weights · click a part to bind it to the picked bone · Alt+click unbinds · "
@@ -171,30 +175,33 @@ class BoneTools:
 
     # -- building ------------------------------------------------------------------------------------------------
     def start_bone(self) -> None:
-        if not self.rig_node:  # the model is still being made ready (rig_add): on_done comes back here
-            self.bone_wanted = True
+        if not self.ready(self.start_bone):
             self.win.notice("Getting the model ready for bones: the tool starts by itself in a moment", 5000)
             return
-        self.bone_wanted = False
+        self.bone_more = False
         if self.tool != "build":
             self.set_tool("build")
         self.bone_placing = True
         self.bone_head = None
-        self.bone_why = ""
+        self.bone_why = went = ""
         if self._moved_from_rest():  # bones go into the model as it stands at frame 0; a click on it elsewhere would miss
-            self.bone_why = f"The bones go in at frame 0, before {self.win.ops.label(self.pose_node)} moves, so the time went there"
+            self.bone_why = f"The bones go in at frame 0, before {self.win.ops.label(self.root())} moves, so the time went there"
             self.win.slider.setValue(0)
+            went = self.bone_why + ". "
+            f = self.engine.field(self.rig_node, frame=0.0)
+            if f is not None and not self._in_view(f.bounds()) and self.view.camera.frame(*f.bounds()):
+                self.view._framed()  # it stood somewhere else then: the view goes there with it
         what = f"from {self.bone}'s tail" if self.bone else "head first, then tail"
-        self.win.notice(f"Click a limb for a bone ({what}), or drag along it for a chain · Esc cancels", 5000)
+        self.win.notice(f"{went}Click the object for a bone ({what}), or drag along it for a chain · Esc cancels", 5000)
         self.refresh()  # the button stays lit, and the box says what to do now
 
     def add_single_bone(self) -> None:
         """Add > Armature: one bone up the length of the model, holding it. With bones there already it draws the next one."""
-        self.bone_single = True
-        if not self.rig_node:
-            self.bone_wanted = True
+        if not self.ready(self.add_single_bone):
             return
-        self.bone_wanted = self.bone_single = False
+        self.bone_more = False
+        if self.tool != "build":  # as in Blender: a new armature is there to be shaped
+            self.set_tool("build")
         if self.bones():
             self.start_bone()
             return
@@ -222,6 +229,11 @@ class BoneTools:
         p = np.random.default_rng(0).uniform(b[0], b[1], (64, 3))  # turned about a middle that stays
         return not np.allclose(now.distance(p), rest.distance(p), atol=1e-6)
 
+    def _in_view(self, box) -> bool:
+        """Whether the middle of a box is in the picture."""
+        pts = self._xy(np.mean(np.asarray(box, float), 0)[None])
+        return bool(pts) and QRectF(self.view.rect()).contains(pts[0])
+
     def _bone_no(self, why: str) -> None:
         """Why the click made no bone; it stays in the box until a click does."""
         self.bone_why = why
@@ -231,7 +243,7 @@ class BoneTools:
     def rest_ray(self, pos: QPointF, part: str | None = None) -> tuple[list[float], list[float]]:
         """The view ray under ``pos`` in the rest model: bones are built at rest, so a click on a posed part is
         taken back through that part's bone (``part``: the one under the stroke's start)."""
-        o, d = (np.asarray(v, float) for v in self.view._ray(pos))
+        o, d = (np.asarray(v, float) for v in self._ray(pos))
         part = part or self._pick(pos, "part")
         body = next((b for b, ps in (self.info.get("bodies") or {}).items() if part in ps), None) if part else None
         R, t = self._T(body)
@@ -245,14 +257,19 @@ class BoneTools:
             return self.engine.rig_medial(self.rig_node, o, d)
         except CommandError as e:
             missed = "misses the model" in str(e)
-            self._bone_no(f"No bone there: click on {self.win.ops.label(self.pose_node)} itself, the bone goes in its middle" if missed
+            self._bone_no(f"No bone there: click on {self.win.ops.label(self.win.ops.key_of(self.root()) or self.root())} itself, the bone goes in its middle" if missed
                           else f"No bone there: {e}")
             return None
 
     def _bone_name(self, at, pos: QPointF | None = None) -> str:
         """A new bone's name: the part under the click (its side token taken off), with the side the bone is on
-        (+x ``.L``, -x ``.R``, none on the middle), numbered if taken."""
+        (+x ``.L``, -x ``.R``, none on the middle), numbered if taken. In a plain shape, which has no limbs, they are Bone, Bone.001
+        and so on, as in Blender."""
         from ..rig import bones as BN
+
+        taken = set(self.bones()) | {j["id"] for j in self.joints()}
+        if self._plain():
+            return next(n for k in range(len(taken) + 1) if (n := f"Bone.{k:03d}" if k else "Bone") not in taken)
 
         part = self._pick(pos, "part") if pos is not None else None
         base = "bone"
@@ -269,12 +286,20 @@ class BoneTools:
             lo, hi = f.bounds()
             eps = 0.015 * float(np.max(np.subtract(hi, lo)))
         side = BN.side_name(base, float(at[0]), eps)
-        taken = set(self.bones()) | {j["id"] for j in self.joints()}
         k, name = 1, side
         while name in taken:
             k += 1
             name = f"{base}{k}" + side[len(base) :]
         return name
+
+    def _plain(self, kind: str = "") -> bool:
+        """Whether the model is one shape (of a ``kind``) from the Add menu, whatever was done to it since."""
+        nodes, end = self.engine.scene.graph["nodes"], self.root()
+        if end not in nodes:
+            end = self.win.ops.end(end) if end else None
+        chain = self.engine._chain(end) if end in nodes else []
+        plain = {kind} if kind else {k for k, *_ in self.win.SHAPES}
+        return bool(chain) and nodes[chain[-1]]["type"] in plain and not any(nodes[k]["type"] == "field_boolean" for k in chain)
 
     def click_bone(self, pos: QPointF) -> None:
         m = self._medial(pos)
@@ -284,11 +309,11 @@ class BoneTools:
         p = m["point"]
         if self.bone:
             head = self.bones()[self.bone]["tail"]
-            if _one_spot(head, m):
+            if self._plain("field_box") or _one_spot(head, m):
                 p = _halfway(m)
             self.win.send_args("rig_bone", {"node": self.rig_node, "name": self._bone_name(head, pos), "head": head,
-                                            "tail": p, "parent": self.bone, "bind": True})  # fmt: skip
-            self.bone_placing = False
+                                            "tail": p, "parent": self.bone, "bind": True, "mirror": self.x_mirror})  # fmt: skip
+            self.bone_placing, self.bone_more = False, True
             return
         if self.bone_head is None:
             self.bone_head = m
@@ -298,11 +323,11 @@ class BoneTools:
             return
         first, self.bone_head = self.bone_head, None
         head = first["point"]
-        if _one_spot(head, m):
+        if self._plain("field_box") or _one_spot(head, m):  # a block has no limb whose middle line a bone could follow: it goes where the clicks are
             head, p = _halfway(first), _halfway(m)
-        self.bone_placing = False
+        self.bone_placing, self.bone_more = False, True
         self.win.send_args("rig_bone", {"node": self.rig_node, "name": self._bone_name(head, self.bone_head_pos),
-                                        "head": head, "tail": p, "bind": True})  # fmt: skip
+                                        "head": head, "tail": p, "bind": True, "mirror": self.x_mirror})  # fmt: skip
 
     def finish_stroke(self) -> None:
         st, self.stroke = self.stroke, None
@@ -317,7 +342,7 @@ class BoneTools:
 
         s = BN.side_of(name)
         base = name[: -len(s[0])] if s else name
-        args = {"node": self.rig_node, "name": base, "rays": st["rays"], "bind": True}
+        args = {"node": self.rig_node, "name": base, "rays": st["rays"], "bind": True, "mirror": self.x_mirror}
         if self.bone:
             args["parent"] = self.bone
         self.win.send_args("rig_chain", args)
@@ -327,6 +352,10 @@ class BoneTools:
             self.win.notice("Pick the bone at the end of the chain first (a hand, a foot), then Shift+I", 4000)
             return
         self.win.send_args("rig_ik", {"node": self.rig_node, "bone": self.bone})
+
+    def set_x_mirror(self, on: bool) -> None:
+        """X-Axis Mirror: a new bone off the middle comes with its twin on the other side."""
+        self.x_mirror = bool(on)
 
     def mirror(self) -> None:
         from ..rig import bones as BN
@@ -352,9 +381,9 @@ class BoneTools:
 
     def _plane_point(self, pos: QPointF, through: np.ndarray) -> np.ndarray:
         """Where the mouse ray meets the plane through ``through`` facing the camera."""
-        o, d = self.view._ray(pos)
+        o, d = self._ray(pos)
         o, d = np.asarray(o, float), np.asarray(d, float)
-        n = np.asarray(self.view.camera.basis()[0], float)  # the camera's forward: the plane faces it
+        n = self._carry()[:3, :3].T @ np.asarray(self.view.camera.basis()[0], float)  # the camera's forward: the plane faces it
         den = float(n @ d)
         if abs(den) < 1e-9:
             return through
@@ -374,7 +403,7 @@ class BoneTools:
             j = up[j["parent"]]
             body = j["child"]
         if j is None:
-            self.win.notice(f"{self.named(part)} has no joint yet: 1 Build, click it, then Joint (J)", 6000)
+            self.win.notice(f"{self.named(part)} has no joint yet: 1 Edit, click it, then Joint (J)", 6000)
             return
         self.joint = j["id"]
         if j["id"] not in (self.info.get("free") or []):
@@ -439,6 +468,41 @@ class BoneTools:
             ang = math.degrees(math.atan2(float(np.cross(a0, a1) @ u), float(a0 @ a1)))
             d["value"] = round(ang, 3)
 
+    def turn_bone(self) -> None:
+        """R: the picked bone turns with the mouse or by typed degrees."""
+        from .turn_keys import TurnKeys
+
+        b = self.bone
+        j = self.joint_spec(b) if b else None
+        if b is None or j is None or j["kind"] not in ("ball", "hinge"):
+            self.win.notice("Pick a bone that turns first", 4000)
+            return
+        if b not in (self.info.get("free") or []):
+            self.win.notice(f"{b} is set by {self.chain_of(b) or 'another joint'}: F switches its chain to FK", 4000)
+            return
+        v, ball = self.bones().get(b), j["kind"] == "ball"
+        Rp, tp = self._T(j.get("parent"))
+        was: Any = self.row(b).get("value") or ([0.0, 0.0, 0.0] if ball else 0.0)
+        self.joint = b
+        d: dict[str, Any] = {"bone": b, "press": QPointF(), "now": QPointF(), "value": None}
+        self.bone_drag = d
+
+        def show(axis: np.ndarray, deg: float) -> None:
+            local = np.asarray(Rp).T @ axis
+            if ball:
+                d["value"] = [round(float(x), 3) for x in K.to_euler(K.rot(local, deg) @ K.euler(was))]
+            else:  # it has one way to turn, whichever axis is asked for
+                d["value"] = round(float(was) + (deg if float(local @ np.asarray(j["axis"], float)) >= 0 else -deg), 3)
+            if self.overlay is not None:
+                self.overlay.update()
+
+        def drop() -> None:
+            self.bone_drag = None
+            self.refresh()
+
+        head = K.apply((Rp, tp), v["head"] if v is not None else j["anchor"])
+        self.turning = TurnKeys(self.win, b, head, show, self.end_pose_drag, drop)
+
     def end_pose_drag(self) -> None:
         d, self.bone_drag = self.bone_drag, None
         if d is None or d.get("value") is None:
@@ -482,7 +546,7 @@ class BoneTools:
         from ..fields.gestures import hit
         from ..rig.deform import rest_point
 
-        o, d = self.view._ray(pos)
+        o, d = self._ray(pos)
         try:
             p, shape = hit(f, o, d)
         except Exception:  # noqa: BLE001 - nothing under the cursor
@@ -591,7 +655,7 @@ class BoneTools:
 
     def auto_bind(self) -> None:
         if not self.bones():
-            self.win.notice("Lay bones first (Build, E), then A binds each part to the bone holding it", 4000)
+            self.win.notice("Lay bones first (Edit, E), then A binds each part to the bone holding it", 4000)
             return
         self.win.send_args("rig_bind_auto", {"node": self.rig_node})
 
@@ -709,10 +773,10 @@ class BoneTools:
                         p.drawLine(tp[0] + QPointF(0, -7), tp[0] + QPointF(0, 7))
             if tip and (v["mode"] == "fk" or self.chain_of(self.bone) == c):
                 self._tag(p, f"{c} · {v['mode'].upper()}", tip[0], live=False)
-        if self.bone and self.bone in bones:
+        if self.bone and self.bone in bones and self.bone not in self._told:  # (one label for one bone)
             ends = self.bone_ends(self.bone)
             xy = self._xy(ends[0][None]) if ends else None
-            if xy:
+            if xy and self.view.below_header().contains(xy[0]):
                 word = TOOL_WORDS[self.tool]
                 self._tag(p, f"{self.bone} · {word}", xy[0], live=False, strong=True)
 

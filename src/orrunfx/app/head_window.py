@@ -17,7 +17,6 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPen
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QDoubleSpinBox,
     QFileDialog,
     QGridLayout,
     QHBoxLayout,
@@ -44,6 +43,7 @@ from .stage.paint import colour as qcolor
 from .theme import TOKENS
 from .ui_results import UiResults
 from .widgets import PropPanel
+from .widgets import RealSpinBox
 
 SIZE = 380  # px of the picture
 REACH = 34.0  # px a dot travels from the middle to the end of a way
@@ -237,7 +237,7 @@ class HeadWindow(DLG.StageDialog):
         self.both = QCheckBox("X-Axis Mirror")
         self.both.setToolTip("What one side does, the other does too; the eyes look the same way")
         self.both.setChecked(True)
-        self.over = QDoubleSpinBox()
+        self.over = RealSpinBox()
         self.over.setRange(0.0, 10.0)
         self.over.setSingleStep(0.1)
         self.over.setValue(0.3)

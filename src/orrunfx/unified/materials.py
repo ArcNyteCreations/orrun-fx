@@ -17,7 +17,7 @@ is measured, not estimated:
 
 Bytes are per surface brick at brick cell = one texture texel (28 to 36 surface cells a brick, U0's objects), and
 the whole brick (shape + colour + orm + normal) is checked against U0's 1.5 KB target.
-``python -m orrunfx.unified.materials <prop.gltf>``. The app's Field Import node brings a prop in with
+``python -m orrunfx.unified.materials <prop.gltf>``. The app's Import Model node brings a prop in with
 :func:`import_parts` (core/import_nodes.py).
 """
 

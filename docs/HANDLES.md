@@ -46,7 +46,7 @@ pick it up; `tests/core/test_handles.py` checks that every handle names real par
 
 | Key | Does |
 |---|---|
-| Ctrl+` | View > Show Handles: show or hide the selected node's handles (Blender's gizmo toggle) |
+| Ctrl+` | View > Show Gizmos: show or hide the selected node's handles (Blender's gizmo toggle) |
 | ] and [ | Next and previous handle of the selected node, like clicking the chips in turn |
 
 On release the changed node is ringed in the network for a second, so you can see which node changed.

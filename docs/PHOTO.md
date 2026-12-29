@@ -1,6 +1,6 @@
-# Match Photo
+# Camera Match
 
-Find the camera that took a photo, trace things in the photo, and paint them on the land where they really are. **File > Match Photo…**,
+Find the camera that took a photo, trace things in the photo, and paint them on the land where they really are. **File > Camera Match…**,
 or **Match photo…** in the Cameras panel. The plan and the list against Blender's settings are in
 [plans/photo-match.md](plans/photo-match.md).
 

@@ -119,6 +119,47 @@ def test_straight_up_down_and_on_the_spot_are_finite():
         assert np.allclose(M.T @ M, np.eye(3), atol=1e-9)
 
 
+def test_copies_and_limits():
+    e = Engine()
+    prop, aim = e.add_shape("box_mesh", "Prop")["id"], e.add_empty("Aim", [4, 5, 6])["id"]
+    e.place_object(prop, [1, 2, 3], [10, 20, 30])
+    e.place_object(aim, [4, 5, 6], [0, 0, 80])
+    turned = lambda: Rotation.from_matrix(matrix(e, prop)[:3, :3]).as_euler("xyz", degrees=True)  # noqa: E731
+    for type_, on, values, at, turn in (
+        ("copy_location", aim, {"use_z": False, "invert_y": True}, [4, -5, 3], [10, 20, 30]),
+        ("copy_location", aim, {"add_own": True}, [5, 7, 9], [10, 20, 30]),
+        ("copy_rotation", aim, {"use_x": False}, [1, 2, 3], [10, 0, 80]),
+        ("limit_distance", aim, {"distance": 27**0.5 / 3}, [3, 4, 5], [10, 20, 30]),
+        ("limit_distance", aim, {"distance": 1.0, "clamp_region": "outside"}, [1, 2, 3], [10, 20, 30]),
+        ("limit_location", "", {"use_max_x": True, "max_x": 0.5, "use_min_z": True, "min_z": 7}, [0.5, 2, 7], [10, 20, 30]),
+        ("limit_rotation", "", {"use_max_z": True, "max_z": 25}, [1, 2, 3], [10, 20, 25]),
+        ("floor", aim, {"gap": 0.5}, [1, 2, 6.5], [10, 20, 30]),
+        ("floor", aim, {"side": "-z"}, [1, 2, 3], [10, 20, 30]),
+    ):
+        e.add_constraint(prop, type_, on, values=values)
+        assert np.allclose(matrix(e, prop)[:3, 3], at, atol=1e-6) and np.allclose(turned(), turn, atol=1e-5), type_
+        e.remove_constraint(prop)
+    e.place_object(aim, [4, 5, 6], [0, 0, 80], scale=2.0)
+    e.place_object(prop, scale=0.5)
+    size = lambda: np.linalg.norm(matrix(e, prop)[:3, 0])  # noqa: E731
+    for type_, on, values, at, k in (
+        ("copy_scale", aim, {}, [1, 2, 3], 2.0),
+        ("copy_scale", aim, {"power": 2.0, "add_own": True}, [1, 2, 3], 2.0),
+        ("copy_scale", aim, {"influence": 0.5}, [1, 2, 3], 1.25),
+        ("copy_transforms", aim, {}, [4, 5, 6], 2.0),
+        ("limit_scale", "", {"use_min": True, "least": 0.75}, [1, 2, 3], 0.75),
+        ("limit_scale", "", {"use_max": True, "most": 0.75}, [1, 2, 3], 0.5),
+    ):
+        e.add_constraint(prop, type_, on, values=values)
+        assert np.allclose(matrix(e, prop)[:3, 3], at, atol=1e-6) and size() == pytest.approx(k), (type_, values)
+        assert type_ != "copy_transforms" or np.allclose(turned(), [0, 0, 80], atol=1e-5)
+        e.remove_constraint(prop)
+    with pytest.raises(CommandError, match="can't be above"):
+        e.add_constraint(prop, "limit_scale", values={"use_min": True, "least": 2, "use_max": True, "most": 1})
+    with pytest.raises(CommandError, match="can't be above"):
+        e.add_constraint(prop, "limit_location", values={"use_min_x": True, "min_x": 2, "use_max_x": True, "max_x": 1})
+
+
 def bend(e, name="Road", cyclic=False):
     """A curve of points at uneven distances."""
     k = e.curve_new(name, [[0, 0, 0], [0.5, 0, 0], [4, 0, 0.5], [5, 4, 1], [5, 9, 1]])["node"]
@@ -454,3 +495,11 @@ def test_keys_on_a_layer_count_like_the_scenes_own():
     assert list(moved["layers"][0]["channels"]) == [new]
     assert set(CN.renamed(e.scene.anim, prop, "Other", copy=True)["layers"][0]["channels"]) == {path, new}
     assert not CN.renamed(e.scene.anim, prop, None)["layers"][0]["channels"]
+
+
+def test_an_axis_taken_from_the_other_is_traded():
+    """Track Z was refused while Up was Z, and Up Y while Track was -Y (testers, round ten)."""
+    assert CN.trade("track_to", {"track_axis": "-y", "up_axis": "z"}, {"track_axis": "z"}) == {"track_axis": "z", "up_axis": "y"}
+    assert CN.trade("track_to", {"track_axis": "-y", "up_axis": "z"}, {"up_axis": "y"}) == {"up_axis": "y", "track_axis": "-z"}
+    assert CN.trade("track_to", {"track_axis": "-y", "up_axis": "z"}, {"track_axis": "x"}) == {"track_axis": "x"}
+    assert CN.trade("copy_location", {}, {"influence": 0.5}) == {"influence": 0.5}

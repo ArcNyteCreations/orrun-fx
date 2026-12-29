@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Curve nodes: Field Spline (a Bezier, poly or NURBS curve swept by a profile into a field) and Field Curve Deform
-(a part laid along a curve). docs/CURVES.md. (Field Curve, the older node, puts a round tube on geometry lines.)"""
+"""Curve nodes: Spline (a Bezier, poly or NURBS curve swept by a profile into a field) and Curve Deform
+(a part laid along a curve). docs/CURVES.md. (Curve to Tube, the older node, puts a round tube on geometry lines.)"""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def curve_form(ctx_id: str, p: dict) -> tuple[int, str | list[float]]:
     return int(p.get("order", 4)), kn
 
 
-@node("field_spline", "Field Spline", "field", "field", inputs=[], outputs=[FIELD_OUT],
+@node("field_spline", "Spline", "field", "field", inputs=[], outputs=[FIELD_OUT],
       params={"points": ParamSpec("Points", text=True, max_len=400_000,
                                   help="The control points (Curve mode edits them): JSON [{co, left, right, handle, "
                                        "radius, tilt, weight}, ...]"),
@@ -119,7 +119,7 @@ def _curve(ctx, inputs, p):
     return _build(ctx, rn)
 
 
-@node("field_curve_deform", "Field Curve Deform", "field", "field",
+@node("field_curve_deform", "Curve Deform", "field", "field",
       inputs=[FIELD_IN, Socket("curve", "field")], outputs=[FIELD_OUT],
       params={"axis": ParamSpec("Axis", choices=("x", "y", "z"),
                                 help="The part's axis that follows the curve (from the part's origin)")},
@@ -127,10 +127,10 @@ def _curve(ctx, inputs, p):
       summary="Lays the part along a curve ({axis})")  # fmt: skip
 def _curve_deform(ctx, inputs, p):
     """Bend a part along a curve, like Blender's Curve modifier: the part's axis runs along the curve from its
-    start, keeping its cross-section. Wire a Field Spline into Curve."""
+    start, keeping its cross-section. Wire a Spline into Curve."""
     f, c = _need(ctx, inputs), _need(ctx, inputs, "curve")
     sw = c.nodes[c.root]
     if sw.get("kind") not in ("sweep", "polyline"):
-        raise GraphError(f"node {ctx.node_id!r}: wire a Field Spline (or a one-line Field Curve) straight into Curve")
+        raise GraphError(f"node {ctx.node_id!r}: wire a Spline (or a one-line Curve to Tube) straight into Curve")
     ax = {"x": 0, "y": 1, "z": 2}[p["axis"]]
     return _build(ctx, {"kind": "deform", "child": f.root, "op": "curve", "points": sw["points"], "axis": ax}, [f])

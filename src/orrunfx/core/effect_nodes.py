@@ -51,7 +51,7 @@ def ring_geometry(settings: dict, *rings) -> Geometry:
 
 
 @node("black_hole", "Black Hole", "effects", "geometry", outputs=[GEO_OUT],
-      params={"position": _place("Position", "Its center"),
+      params={"position": _place("Location", "Its center"),
               "radius": ParamSpec("Size", "m", 1e-6, 1e9, 0.1, 5.0, 0.01, 3,
                                   help="Radius of the horizon. The dark shadow you see is 2.6 times as large"),
               "axis": _dir("Disk Axis", "The direction the disk turns about"),
@@ -118,7 +118,7 @@ def _star_sky(ctx, inputs, p):
 
 @node("portal", "Portal", "effects", "geometry",
       outputs=[GEO_OUT, Socket("edge", "geometry"), Socket("surface", "geometry")],
-      params={"position": _place("Position", "The center of the opening"),
+      params={"position": _place("Location", "The center of the opening"),
               "direction": _dir("Facing Direction", "Which way the opening looks"),
               "size": ParamSpec("Radius", "m", 1e-6, 1e6, 0.1, 3.0, 0.01, 3, help="Radius of the opening"),
               "to_position": _place("Target Position", "The center of the opening at the other place"),
@@ -305,7 +305,7 @@ def glow_settings(p) -> dict:
             "colour2": [float(c) for c in p["colour2"]]}
 
 
-@node("gas_node_glow", "Gas Glow (Nodes)", "effects", "geometry", inputs=[GEO_IN], outputs=[GEO_OUT],
+@node("gas_node_glow", "Gas Glow Material", "effects", "geometry", inputs=[GEO_IN], outputs=[GEO_OUT],
       params={**_GAS_GLOW, "source": ParamSpec("Source", choices=("density", "temperature", "flame", "glow"),
                                                help="Which of the gas's channels makes it glow")},
       defaults={**_GAS_GLOW_DEFAULTS, "source": "density"},

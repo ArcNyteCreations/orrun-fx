@@ -78,7 +78,7 @@ def test_a_path_a_trail_and_a_refusal(app, w):
     a, b = two(app, w)
     m = QMenu()
     w.ops.fill_constraints(m, [a])
-    assert not item(m, "Follow Path").menu().actions()[0].isEnabled()  # nothing here is a curve
+    assert not item(m, "Follow Path").isEnabled()  # nothing here is a curve
     road = w.engine.curve_new("Road", [[0, 0, 0], [3, 0, 0], [3, 3, 0]])["node"]
     w.engine.activate_object(road)
     w._refresh_scene()

@@ -66,7 +66,7 @@ def test_quiet_frame_at_rest(stage):
 def test_tabs_run_in_blenders_order_and_every_verb_has_one(stage, app):
     st = stage.stage
     assert list(st.tab_buttons) == list(GROUPS)
-    assert GROUPS == ("Layout", "Modeling", "Parts", "Sculpting", "Texturing", "Rigging", "Animation", "Simulation", "World",
+    assert GROUPS == ("Layout", "Modeling", "Parts", "Sculpting", "Texturing", "Rigging", "Animation", "Simulation", "Terrain",
                       "Rendering")
     assert {v.group for v in VERBS} == set(GROUPS), "a tab with nothing behind it, or a verb with no tab"
     for v in VERBS:
@@ -105,7 +105,7 @@ def test_a_click_opens_nothing_over_the_shot(stage, app):
     if w.handle_bar.isVisible():  # which handle to show: a bare word in the row of the view's own controls
         assert w.handle_bar.y() < w.stage.top_y() + w.stage.hud_left.height()
     assert w.stage.sidebar.page == "Lens" and w.params.isVisible()
-    assert name in w.stage.view_text.text(), "the view's text names the selection, as in Blender"
+    assert name.lower() in w.stage.view_text.text().lower(), "the view's text names the selection, as in Blender"
 
 
 def test_n_hides_the_sidebar_and_brings_it_back(stage, app):
@@ -191,7 +191,7 @@ def test_drawers_are_slots_on_fixed_sides_one_per_side(stage, app):
     assert not d["Graph"].isVisible()
     # Map: the scene map (its button is on the bottom arm); Spreadsheet, Curves, Agent: tabs of a pinned frame (benches)
     assert set(DRAWERS) == {"Find", "Pattern", "Lens", "Timeline", "Graph", "Map", "Spreadsheet", "Curves", "Agent", "Render",
-                            "Terrain", "Lighting", "Cameras", "Library", "Muscles", "Person", "Pose"}
+                            "Terrain", "Output", "Lighting", "World", "Cameras", "Library", "Muscles", "Person", "Pose"}
 
 
 def test_frame_parts_never_move_when_the_selection_changes(stage, app):
@@ -413,7 +413,7 @@ def test_window_menu_names_drawers_and_checks_the_open_ones(stage):
     """Judges, r11: Window > Outliner opened a drawer called Find, and nothing showed which were open."""
     w = stage
     acts = w.drawer_actions
-    assert acts["Find"].text() == "Outliner" and acts["Lens"].text() == "Properties"
+    assert acts["Find"].text() == "Outliner" and acts["Lens"].text() == "Object"
     was = "Lens" in w.stage_open  # the sidebar is open from the start
     for now in (not was, was):
         acts["Lens"].trigger()
@@ -505,3 +505,13 @@ def test_the_timeline_header_folds_only_what_does_not_fit(stage, app):
     app.processEvents()
     assert all(b.isHidden() for b in w.timeline_menus) and not w.timeline_more.isHidden()
     assert w.timeline.header.lay.sizeHint().width() < 700
+
+
+def test_a_frame_can_be_typed(stage, app):
+    """There was no field for the current frame, only the ruler to click on (testers, round ten)."""
+    f = stage.stage.frame_field
+    stage.slider.setValue(12)
+    app.processEvents()
+    assert f.value() == 12
+    f.setValue(30)
+    assert stage.slider.value() == 30

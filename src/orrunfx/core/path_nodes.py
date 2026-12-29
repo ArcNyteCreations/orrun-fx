@@ -121,7 +121,7 @@ def _frame(axis) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 @node("curve_shape", "Curve Shape", "geometry", "geometry", outputs=[GEO_OUT],
       params={"shape": ParamSpec("Shape", choices=("circle", "spiral", "helix", "star"), help="spiral: flat, helix: a coil, "
                                                                                               "star: points in and out"),
-              "position": _place("Position", "Its center (a helix: the bottom)"),
+              "position": _place("Location", "Its center (a helix: the bottom)"),
               "axis": ParamSpec("Axis", "", -1e6, 1e6, -1.0, 1.0, 0.01, 3, vector=True, help="What it goes round"),
               "radius": ParamSpec("Radius", "m", 0.0, 1e6, 0.0, 5.0, 0.01, 3, help="Its outer radius"),
               "inner": ParamSpec("Inner Radius", "m", 0.0, 1e6, 0.0, 5.0, 0.01, 3, help="Where a spiral, a coil's top or a star's "
@@ -313,7 +313,7 @@ def _curve_tube(ctx, inputs, p):
       params={"start": _place("From", "Where the bolt starts (with nothing wired into Path)"),
               "end": _place("To", "Where it ends"),
               "jagged": ParamSpec("Jagged", "", 0.0, 2.0, 0.0, 0.5, 0.01, 3, help="How far it strays, as a share of its length"),
-              "detail": ParamSpec("Detail", "", 1, 12, 3, 9, 1, 0, integer=True, help="Each step doubles the corners"),
+              "detail": ParamSpec("Subdivisions", "", 1, 12, 3, 9, 1, 0, integer=True, help="Each step doubles the corners"),
               "branches": ParamSpec("Branches", "", 0, 1000, 0, 30, 1, 0, integer=True, help="Side bolts"),
               "branch_length": ParamSpec("Branch Length", "", 0.0, 2.0, 0.0, 1.0, 0.01, 2, help="As a share of the bolt's length"),
               "strikes": ParamSpec("Strikes", "/s", 0.0, 1000.0, 0.0, 24.0, 0.5, 1, help="New bolts a second (0: it only crawls)"),
@@ -398,13 +398,13 @@ def _jag(paths: np.ndarray, amount: float, rng, t: float, free: bool = False) ->
     return paths + off
 
 
-@node("force_curve", "Follow Curve", "particles", "geometry", inputs=[GEO_IN, Socket("curve", "geometry")], outputs=[GEO_OUT],
-      params={"speed": ParamSpec("Speed", "m/s", -1e5, 1e5, -20.0, 20.0, 0.1, 2, help="Along the curve"),
-              "swirl": ParamSpec("Orbit Speed", "m/s", -1e5, 1e5, -20.0, 20.0, 0.1, 2, help="Round it"),
+@node("force_curve", "Curve Force", "particles", "geometry", inputs=[GEO_IN, Socket("curve", "geometry")], outputs=[GEO_OUT],
+      params={"speed": ParamSpec("Follow Scale", "m/s", -1e5, 1e5, -20.0, 20.0, 0.1, 2, help="Along the curve"),
+              "swirl": ParamSpec("Orbit Scale", "m/s", -1e5, 1e5, -20.0, 20.0, 0.1, 2, help="Round it"),
               "distance": ParamSpec("Distance", "m", 0.0, 1e6, 0.0, 2.0, 0.01, 3, help="How far from the curve they settle"),
               "pull": ParamSpec("Suction Scale", "1/s", 0.0, 1e4, 0.0, 20.0, 0.1, 2, help="How fast they come to that distance"),
               "grip": ParamSpec("Air Resistance", "1/s", 0.0, 1e4, 0.0, 50.0, 0.1, 2, help="How closely they keep to it all"),
-              "radius": ParamSpec("Max Distance", "m", 0.0, 1e6, 0.0, 20.0, 0.1, 2, help="Only particles this close (0: all)"),
+              "radius": ParamSpec("Max Influence Radius", "m", 0.0, 1e6, 0.0, 20.0, 0.1, 2, help="Only particles this close (0: all)"),
               "group": PN._GROUP},
       defaults={"speed": 2.0, "swirl": 1.5, "distance": 0.1, "pull": 4.0, "grip": 8.0, "radius": 0.0, "group": ""},
       time_dependent=True, summary="Along the curve at {speed}, round it at {swirl}")  # fmt: skip
@@ -451,14 +451,14 @@ _register_parallel()
 
 @node("shell", "Shell", "effects", "geometry", inputs=[GEO_IN], outputs=[GEO_OUT],
       params={"distance": ParamSpec("Distance", "m", 0.0, 1e6, 0.0, 1.0, 0.005, 4, help="How far outside it the skin lies"),
-              "detail": ParamSpec("Detail", "", 3, 128, 4, 32, 1, 0, integer=True, help="Segments round each ball and tube"),
+              "detail": ParamSpec("Segments", "", 3, 128, 4, 32, 1, 0, integer=True, help="Segments round each ball and tube"),
               "fade": ParamSpec("Fade with Age", toggle=True, help="Particles with a life: what the shell does fades out with them")},
       defaults={"distance": 0.1, "detail": 12, "fade": True},
       summary="A skin {distance} around it")  # fmt: skip
 def _shell(ctx, inputs, p):
     """A closed skin round anything: a surface pushed out from an object's faces, a tube round each curve, a ball round each
     loose point (as thick as its pscale and the distance). Wire it into Energy Surface to bend light round the thing, or to
-    make it glow. A field goes through Field to Mesh first."""
+    make it glow. A field goes through Shape to Mesh first."""
     g = PN._in(inputs, ctx)
     far, m = float(p["distance"]), int(p["detail"])
     n = g.count("point")

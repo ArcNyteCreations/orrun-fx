@@ -253,7 +253,7 @@ def test_rings_need_a_material_and_bad_insides_are_refused():
     e.create_node("field_box", "box", {"size": [0.3, 0.3, 0.3]})
     e.create_node("field_inside", "rings", {"kind": "rings"})
     e.connect("box", "field", "rings", "field")
-    with pytest.raises(CommandError, match="Field Material"):
+    with pytest.raises(CommandError, match="Physical Material"):
         e.field_to_physical("rings")
     with pytest.raises(CommandError, match="spacing"):
         e.create_object("breakable", "bad", inside=json.dumps({"kind": "rings", "origin": [0, 0, 0],

@@ -55,8 +55,13 @@ class RenderBox(QWidget):
         row.addWidget(self.folder)
         lay.addLayout(row)
         self._running(False)
+        self._say("")
         self.open.hide()
         self.folder.hide()
+
+    def _say(self, text: str) -> None:
+        self.state.setText(text)
+        self.state.setVisible(bool(text))  # nothing to say takes no room
 
     @staticmethod
     def _show(path: str) -> None:
@@ -66,6 +71,9 @@ class RenderBox(QWidget):
         self.image.setVisible(not on)
         self.animation.setVisible(not on)
         self.stop.setVisible(on)
+        if not on:
+            self.stop.setText("Stop")
+            self.stop.setToolTip("Stop the render  (Esc)")
         self.bar.setVisible(on)
 
     def step(self, text: str, share: float) -> None:
@@ -75,11 +83,18 @@ class RenderBox(QWidget):
         self.folder.hide()
         self.bar.setRange(0, 1000 if share > 0 else 0)  # nothing back yet: the bar only says that it works
         self.bar.setValue(int(1000 * share))
-        self.state.setText(text)
+        if self.stop.text() == "Stop":  # else it says that it is stopping
+            self._say(text)
+
+    def stopping(self) -> None:
+        """Stop was pressed: the picture so far is being written."""
+        self.stop.setText("Stop Now")
+        self.stop.setToolTip("Stop without keeping the picture so far")
+        self._say("Stopping: keeping the picture so far")
 
     def done(self, text: str, png: str = "") -> None:
         self._running(False)
-        self.state.setText(text)
+        self._say(text)
         self.png = png
         self.open.setVisible(bool(png))
         self.folder.setVisible(bool(png))

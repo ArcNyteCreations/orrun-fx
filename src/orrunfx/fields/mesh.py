@@ -205,6 +205,10 @@ def split_quads(Q: np.ndarray, V: np.ndarray, dist: Callable | None = None, norm
     else:
         use02 = (np.abs(dist(0.5 * (V[Q[:, 0]] + V[Q[:, 2]])))
                  <= np.abs(dist(0.5 * (V[Q[:, 1]] + V[Q[:, 3]]))))
+    # a corner with only two quads round it: split along the same line, both would share that edge four times over
+    cut = np.sort(np.where(use02[:, None], Q[:, [0, 2]], Q[:, [1, 3]]).astype(np.int64), axis=1)
+    _, which, times = np.unique(cut[:, 0] * (int(Q.max()) + 1) + cut[:, 1], return_inverse=True, return_counts=True)
+    use02 = use02 ^ (times[which.ravel()] > 1)
     t = np.where(use02[:, None, None], np.stack([Q[:, [0, 1, 2]], Q[:, [0, 2, 3]]], 1),
                  np.stack([Q[:, [0, 1, 3]], Q[:, [1, 2, 3]]], 1))
     return t.reshape(-1, 3)

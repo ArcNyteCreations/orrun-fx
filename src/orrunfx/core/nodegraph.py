@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import inspect
 import json
 import math
 import random
@@ -149,7 +150,7 @@ class NodeType:
     version: int = 1  # a person's own asset may have several (core/assets.py); the app's nodes have one
     upgrade: Callable | None = None  # params of version - 1 -> params of this version
     summary: str = ""  # the sentence on the node, from its settings (core/node_story.py): display only
-    timed: Callable | None = None  # params -> whether keys kept inside the params change it by frame (Field Edit)
+    timed: Callable | None = None  # params -> whether keys kept inside the params change it by frame (Edit Shape)
 
     def input(self, name: str) -> Socket:
         return _socket(self.inputs, name, self, "input")
@@ -263,7 +264,7 @@ def node(name: str, label: str, category: str, cls: str, *, inputs=(), outputs=(
             raise ValueError(f"node {name} version {version} needs version {version - 1} and an upgrade function")
         story = summary if summary is not None else known[version - 1].summary if version - 1 in known else ""
         t = NodeType(name, label, category, cls, tuple(inputs), tuple(outputs), dict(params or {}),
-                     dict(defaults or {}), fn, help or (fn.__doc__ or "").strip(), makes, solver,
+                     dict(defaults or {}), fn, help or said(fn.__doc__), makes, solver,
                      time_dependent, version, upgrade, story, timed)
         known[version] = t
         if name not in NODE_TYPES or version > NODE_TYPES[name].version:
@@ -271,6 +272,11 @@ def node(name: str, label: str, category: str, cls: str, *, inputs=(), outputs=(
         return fn
 
     return register
+
+
+def said(doc: str | None) -> str:
+    """A docstring as a tooltip and the help show it: each paragraph on one line, no code marks."""
+    return "\n\n".join(" ".join(p.split()) for p in inspect.cleandoc(doc or "").split("\n\n")).replace("``", "").strip()
 
 
 DESCRIBED: dict[str, tuple] = {}  # name -> (label, category, class), the rest of node()'s arguments, the function
@@ -281,7 +287,7 @@ def describe(name: str, *args, **kw):
     this is its way for gas voxels."""
 
     def keep(fn):
-        DESCRIBED[name] = args, {**kw, "help": kw.get("help") or (fn.__doc__ or "").strip()}, fn
+        DESCRIBED[name] = args, {**kw, "help": kw.get("help") or said(fn.__doc__)}, fn
         return fn
 
     return keep
@@ -289,7 +295,7 @@ def describe(name: str, *args, **kw):
 
 OBJ_IN = Socket("objects", "objects")
 OBJ_OUT = Socket("objects", "objects")
-_VEC = dict(unit="m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True)
+_VEC: dict[str, Any] = dict(unit="m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True)
 # both transform nodes: Object > Apply and Set Origin make a step that is a part of the shape (core/origin_commands.py)
 APPLIED = {"applied": ParamSpec("Applied", toggle=True, help="This transform is a part of the shape: the object's own location, rotation and "
                                                              "scale come after it"),
@@ -342,7 +348,7 @@ def _rigid_box(ctx, inputs, p):
       defaults={"cell": 0.008, "density": 7000.0, "viscosity": 0.005, "velocity": (0.0, 0.0, 0.0), **P.HEAT_DEFAULTS},
       summary="Liquid on the incoming points, {cell} cells, {density}")  # fmt: skip
 def _liquid_points(ctx, inputs, p):
-    """Liquid that pours in over time: each input point (melted metal drops from Field Melt with its Liquid
+    """Liquid that pours in over time: each input point (melted metal drops from Melt with its Liquid
     until set, or any points with mass and birth) enters the liquid solver at its birth time (s) as a drop of
     the same mass. Named after the node. With Hardens as and a Temperature it cools and sets solid where it lies."""
     import numpy as np
@@ -353,7 +359,7 @@ def _liquid_points(ctx, inputs, p):
     if n:  # no points yet (nothing melted by then) is liquid with nothing to pour, not an error
         have = g.attribs["point"]
         if "mass" not in have:
-            raise GraphError(f"node {ctx.node_id!r}: the points need a mass attribute (kg), such as a Field Melt "
+            raise GraphError(f"node {ctx.node_id!r}: the points need a mass attribute (kg), such as a Melt "
                              "node's drops with Liquid until set to the shot's length")
         pts = np.asarray(g.P, np.float64).reshape(-1, 3)
         mass = np.asarray(have["mass"], np.float64).reshape(-1)
@@ -408,7 +414,7 @@ def breakable_params(b: Breakable) -> dict:
 
 # cracks throw shards, and a piece that is hit hard breaks again there (docs/DESTRUCTION.md). The dust cloud stays off:
 # it brings a gas simulation with it, which costs more than all the rest
-@node("breakable", "Breakable", "source", "geometry", outputs=[OBJ_OUT], makes="breakable",
+@node("breakable", "Rigid Body", "source", "geometry", outputs=[OBJ_OUT], makes="breakable",
       params=P.SPECS["breakable"], defaults=_BREAKABLE_DEFAULTS | {"shards": 400.0, "breaks": 1},
       summary="A {half_extents*2} {material} solid that breaks into ~{pieces} pieces, and again where it is hit")
 def _breakable(ctx, inputs, p):
@@ -436,7 +442,7 @@ def _tank(ctx, inputs, p):
 
 
 # -- modifiers --------------------------------------------------------------------------------
-@node("merge", "Merge Objects", "modify", "attribute", inputs=[Socket("objects", "objects", multi=True)], outputs=[OBJ_OUT],
+@node("merge", "Join Objects", "modify", "attribute", inputs=[Socket("objects", "objects", multi=True)], outputs=[OBJ_OUT],
       summary="Joins every objects wire into one")
 def _merge(ctx, inputs, p):
     """Join any number of object streams into one."""
@@ -620,7 +626,7 @@ def _glue(ctx, inputs, p):
                 "branches": 4, "lift": 0.12, "burst": 0.0},
       summary="From frame {start} a crack {width} wide runs along the curve at {speed}")
 def _fissure(ctx, inputs, p):
-    """A crack that runs through the ground along a curve: wire a Breakable into Objects and a Field Spline into Curve.
+    """A crack that runs through the ground along a curve: wire a Breakable into Objects and a Spline into Curve.
     It starts on a set frame at the curve's first point and ends at its last. Blocks the curve doesn't start on pass
     through as they are."""
     from ..destruction import fissure as F
@@ -629,7 +635,7 @@ def _fissure(ctx, inputs, p):
     c: Any = _need(inputs, "curve", ctx)
     sweep = c.nodes[c.root]
     if sweep.get("kind") != "sweep":
-        raise GraphError(f"node {ctx.node_id!r}: wire a Field Spline straight into Curve")
+        raise GraphError(f"node {ctx.node_id!r}: wire a Spline straight into Curve")
     if sweep.get("cyclic"):
         raise GraphError(f"node {ctx.node_id!r}: the curve is closed; a crack needs a start and an end")
     path = tuple(tuple(round(float(x), 5) for x in q) for q in sweep["points"])
@@ -717,11 +723,11 @@ def _pyro_choices():
 _PYRO_PARAMS = {"preset": ParamSpec("Preset", choices=_pyro_choices(),
                                     help="Campfire, torch, candle, explosion, smoke column, wreckage fire, smoke trail, "
                                          "thruster, spell burst, spell wisp, dust puff, steam vent"),
-                "position": ParamSpec("Position", **{**_VEC, "min": -10_000.0, "max": 10_000.0},
+                "position": ParamSpec("Location", **{**_VEC, "min": -10_000.0, "max": 10_000.0},
                                       help="Where the effect sits (its ground point)"),
                 "scale": ParamSpec("Scale", "", 0.01, 100.0, 0.1, 10.0, 0.05, 3,
                                    help="Size of the effect; speeds follow so it looks the same, just bigger"),
-                "detail": ParamSpec("Detail", "", 0.1, 8.0, 0.25, 4.0, 0.05, 2,
+                "detail": ParamSpec("Resolution", "×", 0.1, 8.0, 0.25, 4.0, 0.05, 2,
                                     help="2 = voxels half the size (about 8x the work)"),
                 "attach_to": P.SPECS["gas_source"]["attach_to"]}
 _PYRO_DEFAULTS = {"preset": "campfire", "position": (0.0, 0.0, 0.0), "scale": 1.0, "detail": 1.0, "attach_to": ""}
@@ -736,7 +742,7 @@ _PYRO_TWEAKS = {"smoke": ParamSpec("Smoke", "×", 0.0, 100.0, 0.0, 4.0, 0.05, 2,
                                         help="Flicker and break-up; less makes a calmer, taller flame"),
                 "speed": replace(P.SPECS["gas_domain"]["time_scale"], label="Speed"),
                 "wind": P.SPECS["gas_domain"]["wind"],
-                "brightness": ParamSpec("Flame Brightness", "×", 0.0, 1000.0, 0.0, 4.0, 0.05, 2,
+                "brightness": ParamSpec("Intensity Scale", "×", 0.0, 1000.0, 0.0, 4.0, 0.05, 2,
                                         help="How brightly the fire glows; it moves the same"),
                 "flame_tint": P.SPECS["gas_domain"]["flame_tint"],
                 "smoke_color": P.SPECS["gas_domain"]["smoke_color"]}
@@ -781,7 +787,7 @@ _MPM_DOMAIN_DEFAULTS = {f: getattr(MpmDomain("x"), f) for f in P.SPECS["mpm_doma
 _MPM_BODY_DEFAULTS = {f: getattr(MpmBody("x"), f) for f in P.SPECS["mpm_body"]}
 
 
-@node("mpm_domain", "MPM Domain", "source", "geometry", outputs=[OBJ_OUT], makes="mpm_domain",
+@node("mpm_domain", "MPM Container", "source", "geometry", outputs=[OBJ_OUT], makes="mpm_domain",
       params=P.SPECS["mpm_domain"], defaults=_MPM_DOMAIN_DEFAULTS,
       summary="Sand, snow and mud stay in {lo:pos} to {hi:pos}, {cell} cells")
 def _mpm_domain(ctx, inputs, p):
@@ -791,7 +797,7 @@ def _mpm_domain(ctx, inputs, p):
     return {"objects": Bundle(mpm_domains=(d,), makers=((ctx.node_id, ctx.node_id),))}
 
 
-@node("mpm_body", "MPM Body", "source", "geometry", outputs=[OBJ_OUT], makes="mpm_body",
+@node("mpm_body", "MPM Source", "source", "geometry", outputs=[OBJ_OUT], makes="mpm_body",
       params=P.SPECS["mpm_body"], defaults=_MPM_BODY_DEFAULTS,
       summary="[A {shape} of {material}{?flow==body}][{material} pours out of a {shape}{?flow==inflow}]")
 def _mpm_body(ctx, inputs, p):
@@ -841,7 +847,7 @@ def _weather(ctx, inputs, p):
 _FORCE_DEFAULTS = {f: getattr(ForceObject("x"), f) for f in P.SPECS["force"]}
 
 
-@node("force", "Force", "source", "geometry", outputs=[OBJ_OUT], makes="force",
+@node("force", "Force Field", "source", "geometry", outputs=[OBJ_OUT], makes="force",
       params=P.SPECS["force"], defaults=_FORCE_DEFAULTS, summary="{type}")
 def _force(ctx, inputs, p):
     """Wind, a vortex, a magnet, a push, a spring... at a place in the scene, named after the node. Through the Force Solver every
@@ -965,6 +971,13 @@ class Cooked:
 
 def empty() -> dict:
     return {"nodes": {}, "links": []}
+
+
+def node_height(t: NodeType) -> float:
+    """About how tall the Node Editor draws a node of this type, in graph units, with a gap under it (render/node_look.py ``layout``:
+    title, two lines of text, up to three settings, a row per socket, the foot)."""
+    rows = sum(not (s.vector or s.choices or s.text or s.toggle) for s in t.params.values())
+    return round((150.0 + 26.0 * min(3, rows) + 19.0 * max(len(t.inputs), len(t.outputs))) / 3.7)
 
 
 class Graph:
@@ -1554,8 +1567,10 @@ class Graph:
              "output": 520.0}.get(t.category, 130.0)
         if t.category == "field" and t.inputs:  # field operations after the shapes, meshing after them
             x = 260.0 if any(o.type == "geometry" for o in t.outputs) else 130.0
-        ys = [n["pos"][1] for n in self.nodes.values() if abs(n["pos"][0] - x) < 100.0]
-        return [x, max(ys) + (110.0 if t.category == "solver" else 62.0) if ys else 0.0]
+        above = max((n for n in self.nodes.values() if abs(n["pos"][0] - x) < 100.0), key=lambda n: n["pos"][1], default=None)
+        if above is None:
+            return [x, 0.0]
+        return [x, above["pos"][1] + max(110.0 if t.category == "solver" else 62.0, node_height(type_for(above)))]
 
     # -- checking --------------------------------------------------------------------------------
     def validate(self) -> None:
@@ -2064,7 +2079,7 @@ class _Run:
                    for s in self.g.type_of(node_id).inputs]
             bypass = bool(n.get("flags", {}).get("bypass"))
             t = self.g.type_of(node_id)
-            # simulations, and nodes whose own data holds keys (Field Edit ops): one value per frame
+            # simulations, and nodes whose own data holds keys (Edit Shape ops): one value per frame
             frame = self.frame if t.time_dependent or runs(t, n) else None
             extra = KEY_EXTRA.get(t.name)
             blob = json.dumps([n["type"], n.get("version", 1), node_id, self.params_of(node_id), ups, bypass, frame,
@@ -2310,11 +2325,11 @@ def auto_layout(g: Graph) -> None:
         cols.setdefault(d(k), []).append(k)
     y_of: dict[str, float] = {}
     for c in sorted(cols):
-        last, last_solver = None, False
+        last, last_solver, tall = None, False, 0.0
         for k in cols[c]:
-            # the gap below a node fits the taller of the two (solvers have more sockets)
-            gap = 110.0 if g.type_of(k).category == "solver" or last_solver else 62.0
-            last_solver = g.type_of(k).category == "solver"
+            t = g.type_of(k)
+            gap = max(110.0 if t.category == "solver" or last_solver else 62.0, tall)  # fits the node above
+            last_solver, tall = t.category == "solver", node_height(t)
             ups = [y_of[e["from"]] for e in into.get(k, ()) if g.type_of(e["from"]).name != "tank"]
             y = sum(ups) / len(ups) if ups else (0.0 if last is None else last + gap)
             if last is not None and y - last < gap:
@@ -2331,17 +2346,17 @@ from . import field_nodes  # noqa: E402,F401  (registers the field modeling node
 from . import zones  # noqa: E402,F401  (registers the zone node types and Bake: node networks N4)
 from . import gas_nodes  # noqa: E402,F401  (gas microsolver nodes: node networks N5)
 from . import particle_nodes  # noqa: E402,F401  (forces and particle operators: node networks N5)
-from . import brick_nodes  # noqa: E402,F401  (registers Field Views and Field Quad Remesh: from brick stores)
+from . import brick_nodes  # noqa: E402,F401  (registers Shape Views and Quad Remesh: from brick stores)
 from . import sculpt_nodes  # noqa: E402,F401  (registers Character Body and Sculpt Layer)
 from . import deform_nodes  # noqa: E402,F401  (registers the deform nodes)
 from . import placing_nodes  # noqa: E402,F401  (registers reference pictures and hanging cables: docs/PLACING.md)
-from . import nurbs_nodes  # noqa: E402,F401  (registers Field NURBS Surface)
-from . import curve_nodes  # noqa: E402,F401  (registers Field Spline and Field Curve Deform)
-from . import weld_nodes  # noqa: E402,F401  (registers Field Weld Bead and Field Spot Weld)
-from . import retopo_nodes  # noqa: E402,F401  (registers Field Retopo)
-from . import import_nodes  # noqa: E402,F401  (registers Field Import: textured props as fields)
+from . import nurbs_nodes  # noqa: E402,F401  (registers NURBS Surface)
+from . import curve_nodes  # noqa: E402,F401  (registers Spline and Curve Deform)
+from . import weld_nodes  # noqa: E402,F401  (registers Weld Bead and Spot Weld)
+from . import retopo_nodes  # noqa: E402,F401  (registers Retopo)
+from . import import_nodes  # noqa: E402,F401  (registers Import Model: textured props as fields)
 from . import file_nodes  # noqa: E402,F401  (registers File Geometry: moving meshes and caches from other tools)
-from . import paint_nodes  # noqa: E402,F401  (registers Field Paint: layer stacks on surface tiles)
+from . import paint_nodes  # noqa: E402,F401  (registers Paint Surface: layer stacks on surface tiles)
 from . import paint_layer_nodes  # noqa: E402,F401  (registers paint layers, masks and textures as nodes)
 from . import scan_skin_nodes  # noqa: E402,F401  (registers Scan Skin Import + Skin Adjust: scanned skin as editable maps)
 from . import terrain_nodes  # noqa: E402,F401  (registers the terrain generator nodes: docs/TERRAIN.md)
@@ -2376,5 +2391,5 @@ from . import move_nodes  # noqa: E402,F401  (registers Move, from here to there
 from . import model_nodes  # noqa: E402,F401  (registers the Library's ready-made models: docs/LIBRARY.md)
 from . import window_nodes  # noqa: E402,F401  (registers the windows: docs/WINDOWS.md)
 from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)
-from ..assembly import nodes as _parts_nodes  # noqa: E402,F401  (registers Field Parts)
+from ..assembly import nodes as _parts_nodes  # noqa: E402,F401  (registers Hull Parts)
 from ..vehicle import nodes as _vehicle_nodes  # noqa: E402,F401  (registers Vehicle and Drive: docs/VEHICLES.md)

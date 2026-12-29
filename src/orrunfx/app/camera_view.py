@@ -7,6 +7,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+from PySide6.QtCore import QTimer
 
 from ..camera import motion as M
 from ..camera import solve as S
@@ -208,6 +209,12 @@ class CameraView:
         self.show_new = True
         self.win.send("create_camera", **self.vp.view_aim(w / h))
 
+    def _picked(self, made: dict) -> None:
+        """What was just added is what is selected, as any object, so its settings show."""
+        self.win.loose.pick(made["camera"])
+        self.win.cameras_panel.show_camera(made["camera"])
+        self.win.notice(f"Looking through {made['name']}. Orbit to leave it, Numpad 0 to come back", 6000)
+
     show_new = False  # the next camera made is looked through: a person asked for it here
 
     def _moved(self, shot, orbit, final: bool) -> None:
@@ -265,7 +272,7 @@ class CameraView:
                 self.vp.look_through(None)
         if name == "create_camera" and self.show_new and isinstance(result, dict):
             self.show_new, self.through = False, result["camera"]
-            self.win.notice(f"Looking through {result['name']}. Orbit to leave it, Numpad 0 to come back", 6000)
+            QTimer.singleShot(0, self.win, lambda made=result: self._picked(made))
         self.sync()
         self._told()
 

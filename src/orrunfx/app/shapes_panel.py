@@ -3,7 +3,7 @@
 
 Each row names the shape as the object list does, says whether it adds material or cuts it, and has
 Hide and Solo toggles that only change what the viewport shows (``MainWindow.set_shape_view``). Dragging a
-cutter up or down reorders the wires into its Field Boolean's B input (``field_reorder``, one undo step):
+cutter up or down reorders the wires into its Boolean's B input (``field_reorder``, one undo step):
 each cutter is taken away in turn, so the order decides which one owns a face where two overlap.
 Double-click a row to select that shape node.
 """
@@ -21,7 +21,7 @@ NAME_ROLE = Qt.UserRole + 1
 
 
 class ShapeList(QListWidget):
-    """The rows; a drop asks the window to reorder the moved shape's Field Boolean inputs."""
+    """The rows; a drop asks the window to reorder the moved shape's Boolean inputs."""
 
     def __init__(self, window, node: str, rows: list[dict]):
         super().__init__()
@@ -32,12 +32,13 @@ class ShapeList(QListWidget):
         self.setSelectionMode(QAbstractItemView.SingleSelection)
         self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         hidden, solo = window.shape_view.get(node, (set(), None))
+        graph = window.engine.scene.graph
         for r in rows:
             it = QListWidgetItem()
             it.setData(NAME_ROLE, r["name"])
-            it.setToolTip(f"{r['name']} ({r['type'].replace('_', ' ')}): "
+            it.setToolTip(f"{SO.node_name(graph, r['name'])} ({r['type'].replace('_', ' ')}): "
                           f"{'adds material' if r['adds'] else 'cuts material away'}"
-                          + (f", wired into {r['boolean']} {r['input'].upper()}" if r["boolean"] else ""))
+                          + (f", wired into {SO.node_name(graph, r['boolean'])} {r['input'].upper()}" if r["boolean"] else ""))
             self.addItem(it)
             self.setItemWidget(it, self._row(r, r["name"] in hidden, solo == r["name"]))
         self.setFixedHeight(min(10, max(1, len(rows))) * 26 + 4)
@@ -93,7 +94,7 @@ class ShapeList(QListWidget):
         super().dropEvent(e)
         r = self.rows.get(moved)
         if r is None or not r["boolean"] or r["input"] != "b":
-            self.window_.notice("Only cutters wired into the same Field Boolean's B input can be reordered", 3000)
+            self.window_.notice("Only cutters wired into the same Boolean's B input can be reordered", 3000)
             self.window_._fill_props()
             return
         order = [n for n in self.order() if self.rows[n]["boolean"] == r["boolean"] and self.rows[n]["input"] == "b"]
@@ -110,10 +111,12 @@ def build(window, node: str) -> PropPanel | None:
         return None
     if f is None:
         return None
-    rows = SH.rows(f, window.engine.scene.graph)
+    nodes = window.engine.scene.graph["nodes"]
+    rows = [r for r in SH.rows(f, window.engine.scene.graph)  # what an edit made is in Edit Mode's list of edits
+            if nodes.get(r["name"].split(":")[0], {}).get("type") != "field_edit"]
     if len(rows) < 2:
         return None
-    panel = PropPanel("Shape Keys")
+    panel = PropPanel("Shapes")
     window.shape_list = ShapeList(window, node, rows)
     panel.body_layout.addWidget(window.shape_list)
     tip = QLabel("Hide and Solo change only the view. Drag a cutter to change which cuts first; double-click "

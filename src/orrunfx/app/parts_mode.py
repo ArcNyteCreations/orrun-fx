@@ -90,7 +90,7 @@ class PartsMode(DrawMode):
 
     def __init__(self, win):
         super().__init__(win)
-        self.node: str | None = None  # the Field Parts node
+        self.node: str | None = None  # the Hull Parts node
         self.source: str | None = None  # the hull, while it has no such node yet
         self.tool = "panel"
         self.picked: list[str] = []
@@ -109,7 +109,7 @@ class PartsMode(DrawMode):
         self.points: list[np.ndarray] = []  # the ruler's
         self.found: dict = {"gaps": [], "swings": {}, "findings": []}
         self.asked = self.answered = 0  # numbers of the checks sent off and come back
-        self._todo: list[tuple[str, dict]] = []  # edits waiting for the Field Parts node to be made
+        self._todo: list[tuple[str, dict]] = []  # edits waiting for the Hull Parts node to be made
         self._pool = ThreadPoolExecutor(1, thread_name_prefix="parts")
         self.results = UiResults(self, "parts")
         self._b: Build | None = None
@@ -149,7 +149,7 @@ class PartsMode(DrawMode):
     # -- the assembly as it is -----------------------------------------------------------------------------------------
     @property
     def build(self) -> Build | None:
-        """What stands on the hull now; an empty assembly while there is no Field Parts node."""
+        """What stands on the hull now; an empty assembly while there is no Hull Parts node."""
         if self._b is None:
             try:
                 f = self.engine.field(self.node or self.source, frame=float(self.win.slider.value()))
@@ -195,7 +195,7 @@ class PartsMode(DrawMode):
 
     # -- editing -------------------------------------------------------------------------------------------------------
     def do(self, command: str, **args) -> None:
-        """Send one edit; the first one puts the Field Parts node on the hull."""
+        """Send one edit; the first one puts the Hull Parts node on the hull."""
         if self.node is not None:
             self.win.send_args(command, {"node": self.node, **args})
             return

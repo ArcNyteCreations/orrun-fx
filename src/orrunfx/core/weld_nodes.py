@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Weld nodes: Field Weld Bead (a fillet weld in the seam where two parts meet, with process ripples, craters
-and spatter) and Field Spot Weld (resistance spot weld dimples). Data and sources: docs/WELDING.md. (Field Weld,
+"""Weld nodes: Weld Bead (a fillet weld in the seam where two parts meet, with process ripples, craters
+and spatter) and Spot Weld (resistance spot weld dimples). Data and sources: docs/WELDING.md. (Weld,
 the older node, is the fuse simulation.)"""
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from .params import ParamSpec
 _SEAMS: dict = {}  # (a key, b key, cell, near) -> seam points: finding a seam is a grid search, do it once
 
 
-@node("field_weld_bead", "Field Weld Bead", "field", "field",
+@node("field_weld_bead", "Weld Bead", "field", "field",
       inputs=[Socket("a", "field"), Socket("b", "field")], outputs=[FIELD_OUT],
       params={"process": ParamSpec("Process", choices=tuple(WD.PRESETS),
                                    help="mig, tig or stick: ripple spacing and height, spatter"),
@@ -87,10 +87,10 @@ def _bead(ctx, inputs, p):
     return _build(ctx, {"kind": "union", "children": kids}, [a, b], parts=parts)
 
 
-@node("field_spot_weld", "Field Spot Weld", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+@node("field_spot_weld", "Spot Weld", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
       params={"points": ParamSpec("Points", text=True, max_len=100_000,
                                   help="Where the welds go, JSON [[x, y, z], ...] (moved onto the surface)"),
-              "thickness": _len("Sheet", "Sheet thickness t (nugget diameter 5 t, I-CAR)", 1e-5, (0.0005, 0.004)),
+              "thickness": _len("Thickness", "Sheet thickness t (nugget diameter 5 t, I-CAR)", 1e-5, (0.0005, 0.004)),
               "diameter": ParamSpec("Diameter", "m", 0.0, 0.05, 0.0, 0.02, 0.0001, 4,
                                     help="Dimple diameter (0: 5 x the sheet thickness)"),
               "depth": ParamSpec("Indent", "", 0.0, 0.5, 0.0, 0.3, 0.01, 2,

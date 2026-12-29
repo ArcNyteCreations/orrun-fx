@@ -3,7 +3,7 @@
 material or cuts it, and the view-only solo and hide the Lens's Shapes section uses.
 
 Names are the graph's node names (field recipe ids are the node names), never invented ones. Reordering
-changes the order of the wires into a Field Boolean's B input (each cutter is taken away in turn, so the
+changes the order of the wires into a Boolean's B input (each cutter is taken away in turn, so the
 order decides which cutter owns a face where two overlap). Solo and hide only change what the viewport shows:
 the scene, its saved file and every output keep the whole field.
 """
@@ -15,7 +15,7 @@ from .model import FieldError, FieldModel
 
 def rows(f: FieldModel, graph: dict) -> list[dict]:
     """One row per shape of the field, in the recipe's order: name, node type, ``adds`` (False for a cutter)
-    and ``boolean`` (the Field Boolean it is wired into, and on which input), as the Shapes list shows them."""
+    and ``boolean`` (the Boolean it is wired into, and on which input), as the Shapes list shows them."""
     r = f.recipe()
     out = []
     parent: dict[str, tuple[str, int]] = {}
@@ -126,7 +126,7 @@ def reorder(graph: dict, boolean: str, order: list[str]) -> list[dict]:
     """The graph's links with the wires into ``boolean``'s B input put in ``order`` (its cutter or joined
     node names, every one of them once)."""
     if boolean not in graph["nodes"] or graph["nodes"][boolean]["type"] != "field_boolean":
-        raise FieldError(f"{boolean!r} is not a Field Boolean")
+        raise FieldError(f"{boolean!r} is not a Boolean")
     into = [lk for lk in graph["links"] if lk["to"] == boolean and lk["in"] == "b"]
     names = [lk["from"] for lk in into]
     if sorted(order) != sorted(names) or len(set(order)) != len(order):

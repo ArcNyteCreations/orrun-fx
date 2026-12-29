@@ -38,7 +38,7 @@ KIND = "follow_camera"
       timed=lambda p: int(p.get("stretch") or 0) > 0,
       summary="Fine ground along the camera's way")  # fmt: skip
 def _follow_camera(ctx, inputs, p):
-    """Keeps the finest ground of a Terrain to Field Model under the shot's camera: wire it into Focus. The whole move is
+    """Keeps the finest ground of a Terrain Surface under the shot's camera: wire it into Focus. The whole move is
     read ahead, so detail is there before the camera arrives and nothing pops. Cuts are found by themselves."""
     try:
         runs = F.parse(p["path"])

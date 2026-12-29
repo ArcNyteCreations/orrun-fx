@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Manual retopology on a field (Retopo mode, node Field Retopo): quads drawn on the surface, kept on it.
+"""Manual retopology on a field (Retopo mode, node Retopo): quads drawn on the surface, kept on it.
 
 A retopo cage is plain JSON: ``verts`` [[x, y, z], ...] and ``faces`` [[i, j, k, l], ...] (quads; a triangle has
 3). Every cook moves the vertices onto the field's surface (Newton steps along the gradient), so the cage follows
@@ -264,7 +264,7 @@ def write_gltf(path, V: np.ndarray, F: list) -> Path:
         "asset": {"version": "2.0", "generator": "Orrastra retopo"},
         "scene": 0,
         "scenes": [{"nodes": [0]}],
-        "nodes": [{"mesh": 0, "name": path.stem}],
+        "nodes": [{"mesh": 0, "name": path.stem, "rotation": [-0.7071067811865476, 0.0, 0.0, 0.7071067811865476]}],  # glTF is Y up
         "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "mode": 4}]}],
         "buffers": [{"byteLength": len(blob),
                      "uri": "data:application/octet-stream;base64," + base64.b64encode(blob).decode()}],

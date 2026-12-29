@@ -366,7 +366,7 @@ def _near_cluster(S, p, ctx):
     return V.host(1, fn, "integer")
 
 
-@geo_node("attribute_transfer", "Attribute Transfer", {"index": whole("Index", 0, help="For by index: which element of the source each one takes")},
+@geo_node("attribute_transfer", "Transfer Attributes", {"index": whole("Index", 0, help="For by index: which element of the source each one takes")},
           {"names": (ParamSpec("Names", text=True, max_len=200, help="Which attributes: Cd uv, or patterns like tex*; ^ in front leaves one out"), "Cd"),
            "by": (choice("Mapping", ("nearest place", "nearest element", "order", "number"),
                          help="nearest place: mixed between the corners of the nearest face; order: first to first"), "nearest place"),

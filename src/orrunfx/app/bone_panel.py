@@ -16,6 +16,7 @@ from ..core.params import choice_name
 from ..rig import bendy as BB
 from ..rig import bone_constraints as BC
 from .widgets import icon_button
+from .widgets import RealSpinBox
 
 # as Blender's own menu has them, with what each is for
 MENU = {
@@ -283,7 +284,7 @@ class _One(QWidget):
         return b
 
     def number(self, v: float, lo: float, hi: float, run, decimals: int = 2, name: str = "") -> QDoubleSpinBox:
-        b = QDoubleSpinBox()
+        b = RealSpinBox()
         b.setRange(lo, hi)
         b.setDecimals(decimals)
         b.setSingleStep(1.0 if decimals == 0 or hi > 100 else 0.05)
@@ -465,7 +466,7 @@ class Made(QWidget):
 
     def box(self, k: str, step: float, decimals: int) -> QDoubleSpinBox:
         _d, lo, hi = BB.SETTINGS[k]
-        b = QDoubleSpinBox()
+        b = RealSpinBox()
         b.setRange(lo, hi)
         b.setDecimals(decimals)
         b.setSingleStep(step)
@@ -500,7 +501,7 @@ class Made(QWidget):
             now = {"points": len(mine["points"]), "stretch": mine["stretch"], **what}
             self.win._graph_edit("add_bone_curve", name=self.name, joint=mine["joints"][0], to=mine["joints"][-1], id=mine["id"], **now)
 
-        n = QDoubleSpinBox()
+        n = RealSpinBox()
         n.setDecimals(0)
         n.setRange(1, MOST)
         n.setValue(len(mine["points"]))

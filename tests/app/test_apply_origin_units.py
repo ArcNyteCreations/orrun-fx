@@ -119,3 +119,41 @@ def test_units_change_what_is_shown_and_typed_and_nothing_else(app, w):
         assert w.engine.scene.settings.length_unit == "m" and lengths.shown() == "m"
     finally:
         lengths.use("m")
+
+
+def test_the_frame_range_belongs_to_the_scene(app, w, tmp_path):
+    w.in_spin.setValue(1)
+    w.out_spin.setValue(60)
+    w._on_range_typed()
+    settle(app, w)
+    s = w.engine.scene.settings
+    assert (s.frame_start, s.frame_end) == (1, 60)
+    path = str(tmp_path / "shot.orrun")
+    w.engine.save_scene(path)
+    w.new_scene()
+    settle(app, w)
+    w.set_play_range(0, 240)
+    w.open_path(path)
+    settle(app, w)
+    assert (w.slider.range_in, w.slider.range_out, w.out_spin.value()) == (1, 60, 60)
+    with pytest.raises(Exception, match="last frame comes after"):
+        w.engine.set_settings(frame_start=80, frame_end=60)
+
+
+def test_the_camera_frame_follows_the_render_page(app, w):
+    w.send("create_camera", name="Shot", shot="plain")
+    settle(app, w)
+    w.show_render()
+    w.render_panel._send(width=320, height=180)
+    assert {c.size for c in w.viewport.shot_cameras} == {(320, 180)}
+
+
+def test_dimensions_count_an_applied_scale(app, w):
+    from orrunfx.app.transform_panel import _dimensions
+
+    key = add(app, w, "field_box")
+    w.engine.transform_object(key, turn=[0, 0, 30])
+    w.engine.transform_object(key, scale=1.5)
+    w.engine.apply_transforms([key], "scale")
+    at = w.engine.object_place(key, 0.0)
+    assert np.allclose(_dimensions(w, key, at), [1.5, 1.5, 1.5], atol=1e-3)

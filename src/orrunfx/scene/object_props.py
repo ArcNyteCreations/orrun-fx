@@ -158,7 +158,7 @@ COMMON: tuple[PropDef, ...] = (
        effect="the scene", help="The whole object, one joint of a character, or 1 or 3 points of a shape's mesh"),
     _p("parent_part", "Part", "OBJECT", "Relations", "text", "", "parent_bone", effect="the scene",
        help="The joint (hand.L), or the points' numbers (12, 40, 77)"),
-    _p("parent_takes", "Follows Location, Rotation, Scale", "OBJECT", "Relations", "bvec3", [True, True, True], "constraints[Child Of].use_location_x",
+    _p("parent_takes", "Follows", "OBJECT", "Relations", "bvec3", [True, True, True], "constraints[Child Of].use_location_x",
        effect="the scene", help="Which of the parent's place, turn and scale it takes"),
     _p("parent_inverse", "Offset", "OBJECT", "Relations", "matrix", [], "matrix_parent_inverse", effect="the scene", hidden=True),
     _p("parent_later", "Later Changes", "OBJECT", "Relations", "stages", [], "constraints[Child Of].influence", effect="the scene", hidden=True),
@@ -166,14 +166,14 @@ COMMON: tuple[PropDef, ...] = (
        effect="the scene: Track To, Follow Path, Lag and the others (core/constraints.py)"),
     _p("pass_index", "Pass Index", "OBJECT", "Relations", "int", 0, "pass_index", lo=0, hi=32767,
        help="A number for compositing masks (object index pass)"),
-    _p("sets", "Groups", "OBJECT", "Groups", "text", "", "users_collection", most=1024, effect="the viewport and renders",
+    _p("sets", "Collections", "OBJECT", "Collections", "text", "", "users_collection", most=1024, effect="the viewport and renders",
        help="The groups it is in, with commas (Blender's collections)"),
-    _p("layer", "Layer", "OBJECT", "Groups", "text", "", "users_collection",
+    _p("layer", "Layer", "OBJECT", "Collections", "text", "", "users_collection",
        help="The composition layer that holds this object's opinions"),
     _p("instancing", "Instancing", "OBJECT", "Instancing", "enum", "NONE", "instance_type",
        options=("NONE", "POINTS", "BRICKS", "COLLECTION"),
        help="Copies of other objects on this one's points or field bricks"),
-    _p("instance_collection", "Instance Set", "OBJECT", "Instancing", "text", "", "instance_collection"),
+    _p("instance_collection", "Instance Collection", "OBJECT", "Instancing", "text", "", "instance_collection"),
     _p("instance_scale", "Scale By Face", "OBJECT", "Instancing", "bool", False, "use_instance_faces_scale"),
     _p("motion_path", "Show Motion Path", "OBJECT", "Motion Paths", "bool", False, "motion_path",
        effect="the viewport"),
@@ -186,20 +186,20 @@ COMMON: tuple[PropDef, ...] = (
     _p("motion_path_step", "Step", "OBJECT", "Motion Paths", "int", 1, "animation_visualization.motion_path.frame_step",
        lo=1, hi=100),
     # TRANSFORM: rotation mode, delta transforms, locks (the type's own position etc. stay in its data tray)
-    _p("rotation_mode", "Rotation Mode", "TRANSFORM", "Transform", "enum", "XYZ", "rotation_mode",
+    _p("rotation_mode", "Rotation Mode", "TRANSFORM", "Rotation", "enum", "XYZ", "rotation_mode",
        options=ROTATION_MODES),
     _p("delta_location", "Delta Location", "TRANSFORM", "Delta Transform", "vec3", [0.0, 0.0, 0.0], "delta_location",
        unit="m"),
     _p("delta_rotation", "Delta Rotation", "TRANSFORM", "Delta Transform", "vec3", [0.0, 0.0, 0.0],
        "delta_rotation_euler", unit="°"),
     _p("delta_scale", "Delta Scale", "TRANSFORM", "Delta Transform", "vec3", [1.0, 1.0, 1.0], "delta_scale"),
-    _p("lock_location", "Lock Location", "TRANSFORM", "Locks", "bvec3", [False, False, False], "lock_location"),
-    _p("lock_rotation", "Lock Rotation", "TRANSFORM", "Locks", "bvec3", [False, False, False], "lock_rotation"),
-    _p("lock_scale", "Lock Scale", "TRANSFORM", "Locks", "bvec3", [False, False, False], "lock_scale"),
+    _p("lock_location", "Lock Location", "TRANSFORM", "Transform Locks", "bvec3", [False, False, False], "lock_location"),
+    _p("lock_rotation", "Lock Rotation", "TRANSFORM", "Transform Locks", "bvec3", [False, False, False], "lock_rotation"),
+    _p("lock_scale", "Lock Scale", "TRANSFORM", "Transform Locks", "bvec3", [False, False, False], "lock_scale"),
     # VISIBILITY: the chips (viewport, render, selectable) and ray visibility
-    _p("show_viewport", "Viewports", "VISIBILITY", "Show In", "bool", True, "hide_viewport", effect="the viewport"),
-    _p("show_render", "Renders", "VISIBILITY", "Show In", "bool", True, "hide_render", effect="renders"),
-    _p("selectable", "Selectable", "VISIBILITY", "Show In", "bool", True, "hide_select", effect="picking in the view"),
+    _p("show_viewport", "Viewports", "VISIBILITY", "Visibility", "bool", True, "hide_viewport", effect="the viewport"),
+    _p("show_render", "Renders", "VISIBILITY", "Visibility", "bool", True, "hide_render", effect="renders"),
+    _p("selectable", "Selectable", "VISIBILITY", "Visibility", "bool", True, "hide_select", effect="picking in the view"),
     _p("ray_camera", "Camera", "VISIBILITY", "Ray Visibility", "bool", True, "visible_camera", effect="renders"),
     _p("ray_diffuse", "Diffuse", "VISIBILITY", "Ray Visibility", "bool", True, "visible_diffuse", effect="renders"),
     _p("ray_glossy", "Glossy", "VISIBILITY", "Ray Visibility", "bool", True, "visible_glossy", effect="renders"),
@@ -210,38 +210,40 @@ COMMON: tuple[PropDef, ...] = (
     _p("ray_shadow", "Shadow", "VISIBILITY", "Ray Visibility", "bool", True, "visible_shadow", effect="renders"),
     _p("holdout", "Holdout", "VISIBILITY", "Mask", "bool", False, "is_holdout", effect="renders"),
     _p("shadow_catcher", "Shadow Catcher", "VISIBILITY", "Mask", "bool", False, "is_shadow_catcher", effect="renders"),
-    _p("lit_by", "Lit By", "VISIBILITY", "Light Linking", "text", "", "light_linking.receiver_collection", effect="renders",
+    _p("lit_by", "Light Linking", "VISIBILITY", "Light Linking", "text", "", "light_linking.receiver_collection", effect="renders",
        help="Names of the lamps that light it, with commas. Empty: all of them. Start with 'not' for all but these"),
-    _p("shadows_from", "Shadows From", "VISIBILITY", "Light Linking", "text", "", "light_linking.blocker_collection", effect="renders",
+    _p("shadows_from", "Shadow Linking", "VISIBILITY", "Light Linking", "text", "", "light_linking.blocker_collection", effect="renders",
        help="Names of the lamps it throws a shadow from, written the same way"),
-    _p("motion_blur", "Motion Blur", "VISIBILITY", "Movement", "bool", True, "cycles.use_motion_blur", effect="renders",
+    _p("motion_blur", "Motion Blur", "VISIBILITY", "Motion Blur", "bool", True, "cycles.use_motion_blur", effect="renders",
        help="Off: it stays sharp in a render with motion blur"),
-    _p("held_frames", "Stepped Animation", "VISIBILITY", "Movement", "int", 1, "none", lo=1, hi=1000, effect="renders and the viewport",
+    _p("held_frames", "Stepped Animation", "VISIBILITY", "Motion Blur", "int", 1, "none", lo=1, hi=1000, effect="renders and the viewport",
        help="A new pose every so many frames, as in drawn film: 2 is on twos. The simulation runs on underneath. 1: every frame"),
-    _p("held_from", "Counted from Frame", "VISIBILITY", "Movement", "int", 0, "none", lo=0, hi=1048574, effect="renders and the viewport"),
+    _p("held_from", "Counted from Frame", "VISIBILITY", "Motion Blur", "int", 0, "none", lo=0, hi=1048574, effect="renders and the viewport"),
     # DISPLAY: viewport display
-    _p("show_name", "Name", "DISPLAY", "Show", "bool", False, "show_name", effect="the viewport"),
-    _p("show_axes", "Axes", "DISPLAY", "Show", "bool", False, "show_axis", effect="the viewport"),
-    _p("show_wire", "Wireframe", "DISPLAY", "Show", "bool", False, "show_wire", effect="the viewport"),
-    _p("show_bounds", "Bounds", "DISPLAY", "Show", "bool", False, "show_bounds", effect="the viewport"),
-    _p("show_in_front", "In Front", "DISPLAY", "Show", "bool", False, "show_in_front", effect="the viewport"),
-    _p("display_as", "Display As", "DISPLAY", "Look", "enum", "TEXTURED", "display_type",
+    _p("show_name", "Name", "DISPLAY", "Viewport Display", "bool", False, "show_name", effect="the viewport"),
+    _p("show_axes", "Axes", "DISPLAY", "Viewport Display", "bool", False, "show_axis", effect="the viewport"),
+    _p("show_wire", "Wireframe", "DISPLAY", "Viewport Display", "bool", False, "show_wire", effect="the viewport"),
+    _p("show_bounds", "Bounds", "DISPLAY", "Viewport Display", "bool", False, "show_bounds", effect="the viewport"),
+    _p("show_in_front", "In Front", "DISPLAY", "Viewport Display", "bool", False, "show_in_front", effect="the viewport"),
+    _p("display_as", "Display As", "DISPLAY", "Viewport Display", "enum", "TEXTURED", "display_type",
        options=("TEXTURED", "SOLID", "WIRE", "BOUNDS"), effect="the viewport"),
-    _p("bounds_type", "Bounds Shape", "DISPLAY", "Look", "enum", "BOX", "display_bounds_type",
+    _p("bounds_type", "Bounds Shape", "DISPLAY", "Viewport Display", "enum", "BOX", "display_bounds_type",
        options=("BOX", "SPHERE", "CYLINDER", "CONE", "CAPSULE")),
-    _p("colour", "Color", "DISPLAY", "Look", "colour", [1.0, 1.0, 1.0, 1.0], "color", effect="the Color view; its look in renders is in its Look section"),
+    _p("colour", "Color", "DISPLAY", "Viewport Display", "colour", [1.0, 1.0, 1.0, 1.0], "color", effect="the Color view; its look in renders is in its Look section"),
 )
 CUSTOM_KEY = "custom"  # custom properties: {name: number | text}
 COMMON_BY_KEY = {p.key: p for p in COMMON}
 
 
-# what a shape has: the rest of the settings reach only what is simulated so far
-SHAPE = ("parent", "parent_type", "parent_part", "parent_takes", "parent_inverse", "parent_later", "constraints", "sets", "selectable")
+# what a camera and a lamp have; a shape has what renders do with it too, and the rest reach only what is simulated so far
+PLACED = ("parent", "parent_type", "parent_part", "parent_takes", "parent_inverse", "parent_later", "constraints", "sets", "selectable")
+SHAPE = (*PLACED, *(p.key for p in COMMON if p.section in ("Ray Visibility", "Mask", "Light Linking")))
 
 
 def props_for(kind: str) -> tuple[PropDef, ...]:
     """Every common setting an object of this kind has."""
-    return tuple(COMMON_BY_KEY[k] for k in SHAPE) if kind in ("shape", "camera", "light") else COMMON
+    some = SHAPE if kind == "shape" else PLACED if kind in ("camera", "light") else None
+    return COMMON if some is None else tuple(COMMON_BY_KEY[k] for k in some)
 
 
 def defaults(kind: str) -> dict:

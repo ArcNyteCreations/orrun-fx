@@ -125,27 +125,27 @@ def test_presets_from_the_view_that_shows_the_light(app, window):
     Rendered shows it, and its menu lights the shot in one undo step, facing this view."""
     w = window
     st = w.stage
-    assert st.light_btn.accessibleName() == "Light: Default studio", "a window that opens in Lit shows it without a mode change"
+    assert st.light_btn.accessibleName() == "Light: Default Studio", "a window that opens in Lit shows it without a mode change"
     w.set_shading("solid")
     assert st.light_btn.isHidden()
     w.set_shading("lit")
-    assert st.light_btn.isVisible() and st.light_btn.accessibleName() == "Light: Default studio"
+    assert st.light_btn.isVisible() and st.light_btn.accessibleName() == "Light: Default Studio"
     assert st.light_btn in st.focus_order()
     m = w.light_menu()
     acts = {a.text(): a for a in m.actions()}
-    assert m.actions()[0].text() == "Three-point portrait" and {"Studio", "Real world", "Epic", "Magical"} <= set(acts)
+    assert m.actions()[0].text() == "Three-point Portrait" and {"Studio", "Outdoor", "Dramatic", "Stylized"} <= set(acts)
     assert sum(len(a.menu().actions()) for a in m.actions() if a.menu() is not None) == len(LT.PRESETS)
-    assert acts["Default studio"].isChecked()
+    assert acts["Default Studio"].isChecked()
     w.selected = "a node with no place in the scene"  # lights everything instead of refusing
     w.viewport.camera.yaw += 2.0  # not the front a scene has by default
     eye = w.viewport.camera.eye()
-    acts["Three-point portrait"].trigger()
-    wait(app, lambda: st.light_btn.accessibleName() == "Light: Three-point portrait")
+    acts["Three-point Portrait"].trigger()
+    wait(app, lambda: st.light_btn.accessibleName() == "Light: Three-point Portrait")
     drop = w.engine.scene.lighting["backdrop"]
     yaw = LT.frame(*w.engine._subject("")[:2], [float(x) for x in eye]).yaw()
     assert drop["yaw"] == pytest.approx(yaw), "the sweep stands behind the subject as this view sees it"
     w.undo()
-    wait(app, lambda: st.light_btn.accessibleName() == "Light: Default studio")
+    wait(app, lambda: st.light_btn.accessibleName() == "Light: Default Studio")
     w.set_shading("solid")
     assert st.light_btn.isHidden()
     w.light_preset("candle")  # from the Z menu in Solid: the view changes to one that shows it

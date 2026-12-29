@@ -65,6 +65,9 @@ class ViewPanes:
         _handle_drag: Any
         _tool_drag: Any
         _groom_adjust: Any
+        scene_bounds: Any
+        looking_through: Any
+        _fit_room: Any
 
     def _init_panes(self) -> None:
         self.through: str | None = None
@@ -145,6 +148,17 @@ class ViewPanes:
             with self.as_pane(v):
                 yield v
 
+    def frame_others(self) -> None:
+        """Fit everything in each view but the live one, at once: the side views stood where the last scene was, so what came after a
+        landscape was a speck in them (testers, round ten)."""
+        box = self.scene_bounds()
+        if box is None:
+            return
+        now = self.view_now
+        for v in self.each_view():
+            if v is not now and not self.looking_through() and self.camera.frame(*box):
+                self._fit_room()
+
     # -- where the live view is ----------------------------------------------------------------------------------
     def whole(self) -> bool:
         """The live view fills the window, under the Ls."""
@@ -176,20 +190,28 @@ class ViewPanes:
         return np.asarray(xy, float) + (x, y), z
 
     def paint_views(self, p, paint: Callable) -> None:
-        """Draw something 2D over every view, each kept inside its own area."""
+        """Draw something 2D over every view, each kept inside the part of its area that nothing covers."""
         for v in self.each_view():
             p.save()
-            if v.rect is not None:
-                p.setClipRect(*v.rect)
+            p.setClipRect(self.clear_rect())  # never over the bars and the sidebar
             paint()
             p.restore()
 
     covered: Callable | None = None  # the window's: the QRect that its bars and sidebar leave open
 
+    under_header: Callable | None = None  # the window's: how far down the view's own header goes
+
     def clear_rect(self) -> QRectF:
         """The part of the view that nothing covers."""
         r = QRectF(*self.view_rect())
         return r if self.covered is None else r.intersected(QRectF(self.covered()))
+
+    def below_header(self) -> QRectF:
+        """The part of the view under its own row of buttons, where a mode may write."""
+        r = self.clear_rect()
+        if self.under_header is not None and self.covered is not None:
+            r.setTop(min(r.bottom(), r.top() + max(0.0, self.under_header() - QRectF(self.covered()).top())))
+        return r
 
     def mode_frame(self, p) -> None:
         """The rule a mode draws round the view it works in, with the pen that is set."""

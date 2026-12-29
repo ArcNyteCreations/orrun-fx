@@ -6,8 +6,9 @@ checks: [plans/vehicles.md](plans/vehicles.md) and [plans/vehicle-suspension.md]
 
 ## In a minute
 
-1. Select a model whose wheels are parts of their own. Parts called *wheel* or *tire* are found by name, else round shapes that
-   lie on their side and touch the ground.
+1. Select the wheels, two or more, and the body (Shift+click, in any order). The largest is the body and the rest are its wheels;
+   they become one object. Or select one model that has its wheels in it: parts called *wheel* or *tire* are found by name, else
+   round shapes that lie on their side and touch the ground.
 2. **Simulate > Make Vehicle**. It gets a **Vehicle** node (how it is built), a **Drive** node (where it goes) and a straight path.
 3. Bend the path in Curve mode, press play. The path stays out of renders.
 4. For terrain or a street, wire it into the Drive node's **Ground**.
@@ -45,7 +46,7 @@ takes without tipping over; turn it off and `vehicle_report` says where it is to
 
 Without it each wheel slides straight up and down on a spring nobody sees. With it the model's own parts carry the wheels.
 
-- **See it first**: Simulate > Suspension Samples has seven plain frames of boxes, rods and coils that drive over humps.
+- **See it first**: Simulate > Example Suspensions has seven plain frames of boxes, rods and coils that drive over humps.
 - **On your model**: give the parts names that say what they are, select the vehicle, and choose **Simulate > Add Suspension**. That
   puts a **Suspension** node before the Vehicle node. The last word that fits decides, so *strut_arm* is an arm; a *mount*,
   *hanger* or *bracket* stays on the body. Or name the parts by hand

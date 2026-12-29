@@ -68,7 +68,10 @@ MENU: tuple = (
                     ("Sand, Snow and Mud", "mpm_domain mpm_body mpm_solver"),
                     ("Particles", "particle_source particle_step particle_collide particle_attract particle_follow_gas particle_kill particle_streaks "
                                   "particle_burst hits flock flock_fight"),
-                    ("Forces", "force force_wind force_fan force_vortex force_turbulence force_drag force_point force_curve force_objects force_solver"),
+                    ("Force Fields", "__force_push__ __force_wind__ __force_fan__ __force_whirlwind__ __force_whirlpool__ "
+                                     "__force_magnet__ __force_spring__ __force_turbulence__ __force_drag__ __force_bend__ force force_solver"),
+                    ("Cloth", "__add_garment__"),
+                    ("Particle Forces", "force_wind force_fan force_vortex force_turbulence force_drag force_point force_curve force_objects"),
                     ("Weather", "weather weather_solver"),
                     ("Objects", "merge transform array randomize set_density sound_material hold_frames sim_scene"))),
     ("Character", (("", "character_body rig rig_pose"),
@@ -101,7 +104,7 @@ MENU: tuple = (
     ("Material", (("Output", "look_output look_pass"),
                   ("Shader", "look_surface look_lobe look_mix look_volume look_cel look_lines look_room look_seen"),
                   ("Input", "look_ao look_bevel look_camera look_fresnel look_gas look_face look_lamp look_path look_object look_place look_edge look_ray"),
-                  ("Vector", "look_bump look_displace look_space"), ("Utilities", "look_light look_falloff"))),
+                  ("Vector", "look_bump look_displace look_space"), ("Color", "look_light look_falloff"))),
     ("Paint", (("Layer", "paint_fill paint_strokes paint_path paint_folder paint_filter"),
                ("Generator", "mask_edge_wear mask_dirt mask_dust mask_cavity_grime mask_drips mask_gradient mask_facing_soft mask_thin mask_feature_id"),
                ("Mask", "mask_constant mask_curvature mask_ao mask_cavity mask_thickness mask_noise mask_height mask_facing mask_region mask_feature "
@@ -111,13 +114,19 @@ MENU: tuple = (
     ("Camera", (("", "camera_output camera_body camera_lens camera_focus camera_rig camera_operator camera_move camera_shake camera_impact camera_stereo "
                      "photo_match"),)),
     ("Effects", (("", "effect_output effect_timing lightning shell black_hole star_sky portal energy_surface glow_look gas_glow gas_node_glow"),)),
-    ("Interface Windows", (("", "window window_text window_list window_bar window_icon window_line window_buttons window_columns window_group window_graph window_log window_drawing window_lamps"),)),
+    ("Screen Windows", (("", "window window_text window_list window_bar window_icon window_line window_buttons window_columns window_group window_graph window_log window_drawing window_lamps"),)),
 )
 OTHER = "Subnet and Asset"
 
 # other names a node is searched by: Blender's or Houdini's word where the label is another one
+# the menus of one craft: a search lists them after the others ("noise" is Noise Texture before a paint layer's noise)
+CRAFTS = frozenset(("Material", "Paint", "Hair", "Terrain", "Plants", "Scatter"))
 ALIASES = {
-    "field_box": "cube",
+    "__add_garment__": "cloth fabric sheet garment vellum",
+    "field_texture_displace": "displace", "field_boolean": "boolean hole cut subtract difference union intersect", "field_groove": "panel line cut engrave",
+    "field_shell": "solidify thickness hollow", "field_filter": "chamfer round bevel smooth fillet", "field_simple_deform": "bend twist taper stretch",
+    "field_radial": "array circular polar", "field_offset": "inflate peak",
+    "field_box": "box cube", "field_edge_bevel": "bevel chamfer fillet round",
     "scatter": "scatter distribute points on faces", "point_noise": "displace mountain attribute noise", "point_code": "wrangle vex attribute wrangle", "blast": "blast dissolve",
     "merge_geometry": "merge geometry", "merge": "merge", "curve_tube": "sweep polywire curve to mesh", "curve_resample": "curve resample", "curve_trim": "curve trim carve",
     "list_filter": "filter split", "attribute_delete": "attribute delete", "value_attribute": "attribute bind", "copies_vary": "randomize instances",
@@ -128,7 +137,7 @@ ALIASES = {
     "terrain_strata": "strata terrace heightfield terrace", "terrain_erode": "heightfield erode", "terrain_noise": "heightfield noise", "terrain_macro": "heightfield",
     "terrain_scatter": "heightfield scatter", "scatter_things": "scatter objects copy to points", "instance_on_points": "copy to points", "bake": "file cache",
     "shape_join": "merge by distance fuse", "shape_repeat": "duplicate elements copy", "shading_normals": "normal shade smooth", "geometry_move": "animate",
-    "foreach_begin": "for each block", "shape_bounds": "bound", "transform_geometry": "transform xform", "value_code": "expression formula",
+    "foreach_begin": "for each block", "plant": "tree bush grass flower", "grow_plants": "tree trees forest scatter", "plant_community": "tree trees forest", "shape_bounds": "bound", "transform_geometry": "transform xform", "value_code": "expression formula",
     "look_surface": "principled shader", "box_mesh": "cube", "sphere_mesh": "uv sphere", "material_change": "set material", "rigid_box": "rbd rigid body",
     "breakable": "rbd material fracture", "fracture": "voronoi fracture", "rigid_solver": "rbd solver bullet", "mpm_body": "sand snow mud", "liquid_body": "flip fluid",
     "gas_domain": "pyro smoke domain", "gas_source": "pyro source flow", "flock": "crowd boids", "scene_final": "is viewport", "file_table": "table import",

@@ -21,6 +21,7 @@ from .pose_page import _button, _combo, _faint
 from .slider_field import NumberBox
 from .stage import dialogs as DLG
 from .widgets import box_up, section_head
+from .widgets import RealSpinBox
 
 GOES_BY = {"turn": "How far a joint turns", "distance": "How far apart two things are", "angle": "How differently two are turned", "place": "Where something is",
            "channel": "Something else on this body", "frame": "The frame number"}  # fmt: skip
@@ -44,7 +45,7 @@ def _fill(box: QComboBox, rows, now) -> QComboBox:
 
 
 def _number(name: str, tip: str, v: float, done, suffix: str = "") -> QDoubleSpinBox:
-    b = QDoubleSpinBox()
+    b = RealSpinBox()
     b.setObjectName(name)
     b.setRange(-1e6, 1e6)
     b.setDecimals(3)
@@ -144,7 +145,11 @@ class DriverWindow(DLG.StageDialog):
         self.v.addLayout(row)
         self.v.addStretch(1)
         box_up(self.v)
+        old = self.scroller.takeWidget()  # (setWidget would delete it at once, under the field that called this)
         self.scroller.setWidget(page)
+        if old is not None:
+            old.hide()
+            old.deleteLater()
         self.scroller.verticalScrollBar().setValue(at)
 
     def follow(self) -> None:

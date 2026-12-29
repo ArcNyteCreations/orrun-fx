@@ -17,12 +17,13 @@ from . import validate as V
 OBJECT_COMMANDS = ("list_objects", "add_shape", "rename_object", "show_object", "object_look", "object_collides", "activate_object", "transform_object",
                    "object_place", "place_object", "duplicate_object", "combine_objects", "join_objects", "remove_object", "key_object")
 OBJECT_READS = ("list_objects", "object_place")
-COMBINE = {"cut": "subtract", "join": "union", "overlap": "intersect"}  # how: the Field Boolean's mode
+COMBINE = {"cut": "subtract", "join": "union", "overlap": "intersect"}  # how: the Boolean's mode
 # a transform node for each kind of result: (its type, the wire's name)
 MOVER = {"field": ("field_transform", "field"), "geometry": ("transform_geometry", "geometry")}
 # what a lone shape's own size settings are, for a stretch along one axis (a field's scale is even)
 STRETCH = {"field_box": (("size", 0), ("size", 1), ("size", 2)), "field_cylinder": (None, None, ("height", None)),
            "field_cone": (None, None, ("height", None))}
+ROUND = {"field_cylinder": ("radius",), "field_cone": ("bottom_radius", "top_radius")}  # grow along X and Y together
 KEYED = {"location": ("translate",), "rotation": ("rotate",), "scale": ("scale",),
          "all": ("translate", "rotate", "scale")}
 AXES = "xyz"
@@ -145,7 +146,7 @@ class ObjectCommands:
             SO.adopt(g, g.data.get("display"))  # what was shown alone stays in the scene
             node = g.add_node(type, None, params, pos)
             key = SO.fresh(g.data, node)
-            nice = t.label.removeprefix("Field ")
+            nice = t.label.removeprefix("Field ").removeprefix("Mesh ")
             SO.put(g.data, key, node=node, label=SO.fresh_label(g.data, text or nice, self.scene.object_names()))
             g.data["display"] = node
             return key
@@ -230,7 +231,7 @@ class ObjectCommands:
             SO.put(g.data, key, look=now or None)
 
         if clear or now != was:
-            self._edit(f"look of {SO.label(self.scene.graph, key)}", change)
+            self._edit(f"material of {SO.label(self.scene.graph, key)}", change)
         return {"id": key, **now}
 
     def object_collides(self, object: str, on: bool = True, friction: float | None = None) -> dict:
@@ -268,7 +269,12 @@ class ObjectCommands:
         key, node = self._shape(object)
         if self.scene.graph.get("display") != node:
             undo, redo = list(self._undo), list(self._redo)
-            self._edit("pick", lambda g: g.set_flag(node, "display", True))
+
+            def change(g: G.Graph) -> None:
+                SO.adopt(g, g.data.get("display"))  # what was shown alone stays in the scene
+                g.set_flag(node, "display", True)
+
+            self._edit("pick", change)
             self._undo[:], self._redo[:] = undo, redo
         return {"id": key, "node": node}
 
@@ -290,10 +296,11 @@ class ObjectCommands:
                 self._drop_children(key)
                 return self.remove_object(key)
         gone = self._own_nodes(node)
+        gone |= self._made_of(gone)
 
         def change(g: G.Graph) -> None:
-            SO.drop(g.data, [key])
-            _drop_props(g.data, [key])
+            SO.drop(g.data, [key, *(k for k in gone if k in SO.records(g.data))])
+            _drop_props(g.data, [key, *gone])
             shown = g.data.get("display") in gone
             for k in gone:
                 g.remove_node(k)
@@ -303,6 +310,19 @@ class ObjectCommands:
 
         self._edit(f"delete {SO.label(self.scene.graph, key)}", change)
         return {"deleted": key, "nodes": sorted(gone)}
+
+    def _made_of(self, gone: set[str]) -> set[str]:
+        """What cannot be without the shape made by ``gone``: the fire, water or grains that take their shape from it, and the
+        domain and the solver that then have nothing left to work out."""
+        data = self.scene.graph
+        nodes, links = data["nodes"], data["links"]
+        out = {k for k, n in nodes.items() if k not in gone and n["params"].get("shape") in ("model", "map") and n["params"].get("model") in gone}
+        if any(nodes[k]["type"] == "gas_source" for k in out) and not any(n["type"] == "gas_source" for k, n in nodes.items() if k not in out):
+            out |= {k for k, n in nodes.items() if n["type"] == "gas_domain"}
+        for solver in {e["to"] for e in links if e["from"] in out and e["in"] == "objects"}:
+            if solver not in out and all(e["from"] in out for e in links if e["to"] == solver and e["in"] == "objects"):
+                out.add(solver)
+        return out
 
     def _own_nodes(self, node: str) -> set[str]:
         """``node`` and the steps before it that feed nothing else."""
@@ -535,6 +555,22 @@ class ObjectCommands:
                 c = R @ c + shift
         return np.zeros(3) if c is None else c
 
+    def _placed_before(self, node: str, at: float) -> tuple[np.ndarray, float]:
+        """(turn, size) that places further back in an object's chain give it: a hole cut into a turned crate comes after its place,
+        and the crate is still turned. Back to where a transform was applied."""
+        nodes, g = self.scene.graph["nodes"], G.Graph(self.scene.graph)
+        R, size = np.eye(3), 1.0
+        if nodes[node]["params"].get("applied"):
+            return R, size
+        for k in self._chain(node)[1:]:
+            if nodes[k]["type"] not in {t for t, _ in MOVER.values()}:
+                continue
+            s = self._object_channels(g, k, "scale", at)
+            if nodes[k]["params"].get("applied") or not np.allclose(s, s[0]):  # (a stretch then a turn is no turn and size)
+                break
+            R, size = R @ _matrix(self._object_channels(g, k, "rotate", at)), size * float(s[0])
+        return R, size
+
     def object_place(self, object: str, frame: float = 0.0) -> dict:
         """Where a shape is at a frame: ``location`` [m] of the centre of the shape it starts from, ``rotation`` (degrees, XYZ)
         and ``scale``, with ``even`` when it scales by one number, ``keyed`` (which of them have keys) and ``base`` (the
@@ -557,6 +593,13 @@ class ObjectCommands:
             L = piv + np.array(now["location"]) + (_matrix(now["rotation"]) * np.array(now["scale"])) @ (c - piv)
             out.update(location=[round(float(x), 9) for x in L], rotation=now["rotation"], scale=now["scale"],
                        keyed=[w for w in ("location", "rotation", "scale") if any(a.split(".")[0] == KEYED[w][0] for a in n.get("anim", {}))])
+        R0, size = self._placed_before(node, frame)
+        if not np.allclose(R0, np.eye(3)):
+            from .field_nodes import _euler
+
+            out["rotation"] = [round(float(x), 9) + 0.0 for x in _near(_euler(_matrix(out["rotation"]) @ R0), out["rotation"])]
+        if size != 1.0:
+            out["scale"] = [round(float(x) * size, 9) for x in out["scale"]]
         if carrier:  # where it is on its way; its turn is its own, before the way turns it
             R, shift = self._on_the_way(G.Graph(data), carrier, frame)
             out["location"] = [round(float(x), 9) for x in R @ np.array(out["location"]) + shift]
@@ -582,26 +625,39 @@ class ObjectCommands:
         carrier, node = self._carried(node)
         kind = self._kind_of(self.scene.graph, node)
         c = self._origin(node, at)
+        Rb, size = self._placed_before(node, at)
+        if not np.allclose(Rb, np.eye(3)):  # what its last step adds to the turn and size it has by then
+            from .field_nodes import _euler
+
+            last = self._object_channels(G.Graph(self.scene.graph), node, "rotate", at) if is_place(self.scene.graph["nodes"][node]) else np.zeros(3)
+            r_end = np.array(_near(_euler(_matrix(r) @ Rb.T), last))
+        else:
+            r_end = r
+        s_end = s / size
         if carrier:  # its place moves the whole way; the turn and size are set on its own step, where that is now
             R0, shift = self._on_the_way(G.Graph(self.scene.graph), carrier, at)
             by, L = L - np.array(was["location"]), R0.T @ (np.array(was["location"]) - shift)
 
         def change(g: G.Graph) -> str:
+            middle = c
             if carrier:
                 self._shift_way(g, carrier, by, at)
                 if np.allclose(r, was["rotation"]) and np.allclose(s, was["scale"]):
                     return carrier
                 end = self._step_before(g, carrier, node, kind, c)
             else:
+                own = g.nodes[node]["params"].get("center")
                 end = self._transform_node(g, node, kind, self._origin(node, at))
+                if own is not None and end != node:  # a plain shape went to the middle of its own space
+                    middle = c + np.asarray(g.nodes[node]["params"]["center"], float) - np.asarray(own, float)
             t0, r0, s0 = (self._object_channels(g, end, p, at) for p in ("translate", "rotate", "scale"))
             piv = self._object_channels(g, end, "pivot", at)
-            self._put(g, end, "translate", t0, L - piv - (_matrix(r) * s) @ (c - piv), at)
-            self._put(g, end, "rotate", r0, r, at)
-            self._put(g, end, "scale", s0, s, at)
+            self._put(g, end, "translate", t0, L - piv - (_matrix(r_end) * s_end) @ (middle - piv), at)
+            self._put(g, end, "rotate", r0, r_end, at)
+            self._put(g, end, "scale", s0, s_end, at)
             return end
 
-        self._edit(f"place {SO.label(self.scene.graph, key)}", change)
+        self._edit(f"transform {SO.label(self.scene.graph, key)}", change)
         return self.object_place(key if key in SO.records(self.scene.graph) else SO.of_node(self.scene.graph, node) or key, at)
 
     @staticmethod
@@ -618,7 +674,14 @@ class ObjectCommands:
                 g.remove_node(e["to"])
         SO.adopt(g, node)
         key = SO.of_node(g.data, node)
-        new = g.add_node(type_, g.unique_id(f"{node}_place"), {"pivot": [float(v) for v in origin]}, [x + 220.0, y])
+        params = {"pivot": [float(v) for v in origin]}
+        own = g.nodes[node]["params"].get("center")
+        lone = not any(e["to"] == node or e["from"] == node for e in g.links)
+        if type_ == "field_transform" and lone and own is not None and not g.nodes[node].get("anim") and np.allclose(own, origin):
+            # a plain shape is moved to the middle of its own space, so the place it is keyed at is the Location the sidebar shows
+            params = {"translate": params["pivot"]}
+            g.set_param(node, "center", [0.0, 0.0, 0.0])
+        new = g.add_node(type_, g.unique_id(f"{node}_place"), params, [x + 220.0, y])
         if g.nodes[node].get("net"):
             g.edit_node(new)["net"] = g.nodes[node]["net"]
         g.connect(node, out, new, wire)
@@ -684,11 +747,28 @@ class ObjectCommands:
                 raise CommandError("Its rotation was applied, so it can't be stretched along one axis: that would slant it. Change its size in "
                                    "the sidebar instead")  # fmt: skip
             s = np.array([s[int(np.argmax(R[:, j]))] for j in range(3)])
-        own = STRETCH.get(data["nodes"][base]["type"])
-        if own is None or any(own[i] is None and abs(s[i] - 1.0) > 1e-9 for i in range(3)) or np.any(s < 0):
+        type_ = data["nodes"][base]["type"]
+        own, wide = STRETCH.get(type_), type_ in ROUND and abs(s[0] - s[1]) < 1e-9
+        if own is None or any(own[i] is None and abs(s[i] - 1.0) > 1e-9 and not (wide and i < 2) for i in range(3)) or np.any(s < 0):
             raise CommandError("This shape scales evenly: a stretch along one axis would thin its walls and edges. Change its size in "
                                "the sidebar instead")  # fmt: skip
         return base, s, applied
+
+    def can_stretch(self, object: str, axis: int) -> bool:
+        """Whether an object can grow along one of its axes alone (its shape's own size changes). For the UI."""
+        return self.stretch_axes(object, axis) == [axis]
+
+    def stretch_axes(self, object: str, axis: int) -> list[int]:
+        """The axes that grow when one does: that one alone, the two across a cylinder, or all three."""
+        from .commands import CommandError
+
+        for axes in ([axis], *([axis, k] for k in range(3) if k != axis)):
+            try:
+                self._stretchable(self._carried(self._shape(object)[1])[1], [2.0 if k in axes else 1.0 for k in range(3)])
+            except CommandError:
+                continue
+            return axes
+        return [0, 1, 2]
 
     def _stretch(self, g: G.Graph, node: str, s, at: float) -> None:
         base, along, applied = self._stretchable(node, s)
@@ -706,6 +786,9 @@ class ObjectCommands:
             param, comp = own
             was = self._object_channels(g, base, param, at)
             self._put(g, base, param, was, was * [s[i] if comp is None or k == comp else 1.0 for k in range(3)], at)
+        for param in ROUND.get(g.nodes[base]["type"], ()) if abs(s[0] - 1.0) > 1e-12 else ():
+            was = self._object_channels(g, base, param, at)
+            self._put(g, base, param, was, was * s[0], at)
 
     def _place(self, node: str, at: float) -> dict:
         g = G.Graph(self.scene.graph)

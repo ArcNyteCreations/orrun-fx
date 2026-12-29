@@ -162,15 +162,26 @@ class ObjectOps(QObject, Picks):
             names = ", ".join(self.label(k) for k in off[:3]) + ("..." if len(off) > 3 else "")
             self.win.notice(f"It passes through {names} until you tick Collision (select the shape, then Physics in the sidebar)", 9000)
 
+    def say_what_passes_it(self, key: str) -> None:
+        """A shape was added to something simulated: that this falls through it, said once a scene."""
+        if self.win.engine.scene.object_names() and "collides" not in SO.records(self.graph).get(key, {}) and self._told != (self.win.scene_path,):
+            self._told = (self.win.scene_path,)
+            self.win.notice(f"What is simulated passes through {self.label(key)} until you tick Collision (Physics in the sidebar)", 9000)
+
     def shown(self, key: str, what: str = "view") -> bool:
         return bool(SO.records(self.graph).get(key, {}).get(what, True))
 
     def key(self, what: str = "all") -> None:
         """I: key the picked object's place at the current frame."""
+        w = self.win
+        lamp = getattr(getattr(w, "lighting_panel", None), "light_name", None)
+        if self.current() is None and lamp:
+            w.notice(f"{lamp} can't be keyed: lights have no keyframes. To move it over time, parent it to an object that has them "
+                     "(Object > Parent)", 7000)
+            return
         got = self.picked("key it")
         if got is None:
             return
-        w = self.win
         frame = float(w.slider.value())
         names = w.engine.scene.object_names()
         many = [k for k in self.several() if k not in names]
@@ -344,6 +355,8 @@ class ObjectOps(QObject, Picks):
                 w.notice(str(e), 5000)
                 return
             w._preview_change(change, self.frame, [self.key_])
+            if self.kind == "move":
+                w._grab_moved(self.key_, d)
         elif self.kind == "move":
             v.ghost = (self.key_, d)
             v.update()
@@ -434,12 +447,14 @@ class ObjectOps(QObject, Picks):
         if not self.moving:
             return
         who = self._who()
+        self.win._grab_ended(self.key_, False)
         self._end()
         self.win._refresh_flags()
         self.win.notice(f"{who} {'are' if self.many else 'is'} back where {'they were' if self.many else 'it was'}", 2000)
 
     def _end(self) -> None:
         self.kind, self.travel, self.copying = None, False, False
+        self.win._grab_ended(self.key_, True)
         self.win._preview_pending = None
         app: Any = QApplication.instance()
         app.removeEventFilter(self)

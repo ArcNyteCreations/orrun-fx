@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Painting a field (P1): ``paint_field`` evaluates a layer stack on a field's brick tiles and returns the painted
-store; the Field Paint node (``field_paint``) wraps it. The stack is data in the node (the paint core's layer JSON), so
+store; the Paint Surface node (``field_paint``) wraps it. The stack is data in the node (the paint core's layer JSON), so
 every cook re-evaluates it on whatever comes in: a bigger hull upstream gets the same paint, named-feature masks
 re-resolve, strokes are dab lists in world space (no per-texel arrays to lose)."""
 
@@ -184,7 +184,7 @@ def _check(ly, i) -> None:
         _check_mask(m, i)
 
 
-DETAILS = (8, 16, 32)  # texels a tile side the Field Paint node can paint at (``detail``)
+DETAILS = (8, 16, 32)  # texels a tile side the Paint Surface node can paint at (``detail``)
 TEXEL_BUDGET = 16_000_000  # auto detail stays under this many texels
 _SAMPLES: list = []  # (key, BrickSamples): the last fields painted, so a new stroke skips the surface and bakes
 _KEEP = 2

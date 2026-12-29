@@ -12,7 +12,7 @@ records in ``graph["nets"]``::
 Cooking, cache keys and node ids do not look at any of it: a subnet only changes what the editor shows at a
 level (``view``) and where new nodes land. Wires simply cross subnet edges; at a level, a wire whose end is
 inside a subnet is drawn to that subnet's node, and inside a subnet a wire from outside comes in from the
-"From outside" rail on the left (the "To outside" rail on the right takes wires that leave).
+"Subnet Inputs" rail on the left (the "Subnet Outputs" rail on the right takes wires that leave).
 
 Node ids and subnet ids share one namespace, so a path (``Scene › Harbour › Sea wall``) and a node id never
 clash. Assets stay what they were (a packaged, versioned network, core/assets.py); editing one in place opens
@@ -346,8 +346,8 @@ def view(desc: dict, data: dict, level: str | None, status: dict | None = None) 
         xs = [n["pos"] for n in nodes] or [rec[level].get("pos", [0.0, 0.0])]
         lo_x, hi_x = min(p[0] for p in xs), max(p[0] for p in xs)
         mid_y = sum(p[1] for p in xs) / len(xs)
-        for rid, ports, x, label in ((IN, rail_in, lo_x - 130.0, "From outside"),
-                                     (OUT, rail_out, hi_x + 130.0, "To outside")):
+        for rid, ports, x, label in ((IN, rail_in, lo_x - 130.0, "Subnet Inputs"),
+                                     (OUT, rail_out, hi_x + 130.0, "Subnet Outputs")):
             if not ports:
                 continue
             names = list(ports)

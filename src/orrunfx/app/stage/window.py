@@ -34,13 +34,14 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QSizePolicy, QSpinBox,
 
 from ..theme import TOKENS
 from ..icons import icon
-from .components import MIN_TARGET, PanelFrame, PanelL, HeatScale, MiniRuler, StageButton, state_mark, ui_font
+from .components import MIN_TARGET, MenuSlide, PanelFrame, PanelL, HeatScale, MiniRuler, StageButton, state_mark, ui_font
 from .areas_ui import AreaChrome, kind_button
 from .bench import TAB_H, Bench, PinLayout, can_pin, clamp_share, pin_layout, view_shift
 from .paint import colour
 from .hud import AxisBall, HudButton, HudRow, HudText
 from .selection import centre_third
 from .sidebar import Sidebar, side_width
+from ..widgets import WholeSpinBox, choice_name
 
 
 @dataclass(frozen=True)
@@ -80,7 +81,7 @@ VERBS: tuple[Verb, ...] = (
     Verb("Simulate", "FX", "Solvers and the node network (Graph); a selected node's settings show in the sidebar",
          ("Graph",), "Simulation"),
     Verb("Terrain", "Layout", "The terrain bench: a big shot, the map card (plan, side, height, flow) and the "
-                              "terrain Graph with the Terrain page", ("Graph",), "World"),
+                              "terrain Graph with the Terrain page", ("Graph",), "Terrain"),
     Verb("Layout", "Layout", "Lay out a big set: the object list beside the shot, the map a key away (Ctrl+M)",
          group="Layout"),
     Verb("Light", "Layout", "Light the shot: presets (studio, real world, epic, magical), lamps, sky and exposure "
@@ -89,7 +90,7 @@ VERBS: tuple[Verb, ...] = (
          ("Timeline",), "Rendering"),
 )
 # the workspaces along the top, in Blender's order and in whole words
-GROUPS = ("Layout", "Modeling", "Parts", "Sculpting", "Texturing", "Rigging", "Animation", "Simulation", "World", "Rendering")
+GROUPS = ("Layout", "Modeling", "Parts", "Sculpting", "Texturing", "Rigging", "Animation", "Simulation", "Terrain", "Rendering")
 TAB_LEAD = {"Simulation": "Simulate", "Rendering": "Render"}  # the verb a tab opens first, where it is not its first one
 
 # Drawers: name -> (side, what it holds). Their keys are rows in keymap.py. "side" is a tab of the right sidebar;
@@ -105,9 +106,11 @@ DRAWERS = {
     "Spreadsheet": ("bottom", "The selected node's points, primitives and attributes as a table"),
     "Curves": ("bottom", "Animation curves of the selected object's keyed values"),
     "Agent": ("side", "What agents did on this scene, one undoable row per script"),
-    "Render": ("side", "The scene's render settings: size, samples, light paths, color and output"),
+    "Render": ("side", "How the scene is rendered: samples, light paths, motion blur and color"),
+    "Output": ("side", "What a render makes: the picture's size, its frames, and the files it writes"),
     "Terrain": ("side", "Pick a landform or a real place, shape and paint it, change its settings, build and export it"),
-    "Lighting": ("side", "The shot's light: presets, lamps, sky or HDRI, sweep and exposure"),
+    "Lighting": ("side", "The shot's light: presets, lights and exposure"),
+    "World": ("side", "What surrounds the scene: a color, an HDRI or a sky, the night, fog and the backdrop"),
     "Cameras": ("side", "The shot's cameras: ready shots, lenses, rigs, shake, cuts, takes and guides"),
     "Person": ("side", "People: their body, age, clothes, hair, moves, poses, face and lines"),
     "Pose": ("side", "The selected character's joints, hands and feet, by map, slider or number"),
@@ -270,7 +273,7 @@ class Drawer(PanelFrame):
         if self.on_grip(e.position().x(), e.position().y()):
             self.setCursor(Qt.CursorShape.SizeVerCursor if self.side == "bottom" else Qt.CursorShape.SizeHorCursor)
             size = "height" if self.side == "bottom" else "width"
-            self.setToolTip(f"Drag to resize {self.name}; double-click for its usual {size}")
+            self.setToolTip(f"Drag to resize {TAB_WORDS.get(self.name, self.name)}; double-click for its usual {size}")
         else:
             self.unsetCursor()
             self.setToolTip("")
@@ -631,12 +634,12 @@ MODE_ROW = (
                             "color, F radius, X mirror)"),
     ("parts", "Parts Mode", "Parts mode: panels, bolts, ribs and hinges that fit, on a base shape  (P panel, K split, F bolt, R rib, H hinge, C check)"),
     ("rig", "Rig Mode", "Rig mode: hinges, pistons and gears on the parts; drag to pose, I to key, P for physical"),
-    ("curve", "Curve Mode", "Curve mode: click points of a Field Spline, drag points and handles; E extrude, C close"),
+    ("curve", "Curve Mode", "Curve mode: click points of a Spline, drag points and handles; E extrude, C close"),
     ("retopo", "Retopo Mode", "Retopo mode: four clicks on the surface make a quad; R relax, M mirror, U UV layout"),
     ("land", "Terrain Mode", "Terrain mode: paint and draw on your own maps, terrain masks and splines, right on the ground"),
     ("plant", "Plant Mode", "Plant mode: draw branches onto a tree, or trim them off"),
     ("village", "Village Mode", "Village mode: pick a building of a village, move it, turn it, change it or take it out"),
-    ("crack", "Crack Mode", "Crack mode: drag a line over a breakable solid, and it breaks along it"),
+    ("crack", "Fracture Mode", "Fracture mode: drag a line over a solid that can break, and it breaks along it"),
 )
 
 # the bottom arm's panel buttons: drawer -> (icon, the name people look for)
@@ -772,7 +775,9 @@ class StageChrome(QObject):
             self.menu_btn.setMenu(menu)
             self.menu_btn.setPopupMode(StageButton.ToolButtonPopupMode.InstantPopup)
         al.addWidget(self.menu_btn)
-        al.addSpacing(gap)
+        self.bar_menus: dict[str, StageButton] = {}  # File, Edit, Render... as words, where the bar has the room (add_bar_menus)
+        self.bar_slide = MenuSlide(self, lambda: list(self.bar_menus.values()))
+        al.addSpacing(_n("space.2"))
         self.scene_label = QLabel("")
         self.scene_label.setObjectName("stageScene")
         self.scene_label.setFont(ui_font("size.md", bold=True))
@@ -862,6 +867,10 @@ class StageChrome(QObject):
         self.play_btn.setProperty("primary", True)
         self._playing = False
         bl.addSpacing(_n("space.1"))
+        self.frame_field = self._frame_box("Frame", "The current frame: type one to go there")
+        self.frame_field.valueChanged.connect(self._scrub)
+        bl.addWidget(self.frame_field)
+        bl.addSpacing(_n("space.1"))
         self.ruler = MiniRuler()
         self.ruler.scrubbed.connect(self._scrub)
         bl.addWidget(self.ruler, 1)
@@ -891,15 +900,7 @@ class StageChrome(QObject):
             lab = QLabel(word)
             lab.setObjectName("faint")
             lab.setFont(ui_font("size.xs"))
-            f = QSpinBox()
-            f.setObjectName(f"stage{word}")
-            f.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-            f.setRange(0, 1_000_000)
-            f.setKeyboardTracking(False)
-            f.setAlignment(Qt.AlignmentFlag.AlignRight)
-            f.setFixedWidth(52)
-            f.setToolTip(tip)
-            f.setAccessibleName(f"{word} frame")
+            f = self._frame_box(word, tip)
             f.valueChanged.connect(self._range_typed)
             fl.addWidget(lab)
             fl.addWidget(f)
@@ -973,10 +974,17 @@ class StageChrome(QObject):
             group.addAction(a)
             self.mode_actions[key] = a
         self.mode_actions["object"].setChecked(True)
+        mm.aboutToShow.connect(self._modes_can)
         self.mode_btn.setMenu(mm)
         self.hud_left.add(self.mode_btn)
+        self.select_buttons: dict[str, HudButton] = {}  # what a click picks in Edit Mode, beside the mode as in Blender
         self.view_menus: dict[str, HudButton] = {}
+        self.edit_words: set[str] = set()  # the menus of Edit Mode only
         self.hud_right = HudRow(host, "hudRight")
+        self.pivot_btn = HudButton("", "Transform Pivot Point: what the selection turns and scales about", "orientation")
+        self.pivot_btn.setAccessibleName("Transform Pivot Point")
+        self.pivot_btn.setProperty("arrow", True)
+        self.hud_right.add(self.pivot_btn)
         self.show_btn = HudButton("", "What the view shows: grid, handles, bodies, overlays", "overlay")
         self.show_btn.setAccessibleName("Overlays")
         self.hud_right.add(self.show_btn)
@@ -1021,6 +1029,7 @@ class StageChrome(QObject):
         self._hint_timer.setSingleShot(True)
         self._hint_timer.timeout.connect(self._hint_done)
         self._note = ""  # a standing line (what the current view is) that passing messages return to
+        self.menu_slide = MenuSlide(self, lambda: list(self.view_menus.values()))
         self.hud = (self.hud_left, self.hud_right, self.axis_ball, *self.nav_buttons.values(), self.view_text)
 
     def add_view_menu(self, word: str, menu: QMenu, tip: str) -> HudButton:
@@ -1028,15 +1037,60 @@ class StageChrome(QObject):
         b = HudButton(word, tip)
         b.setAccessibleName(word)
         b.setMenu(menu)
+        self.menu_slide.follow(menu)
         self.hud_left.add(b)
         self.view_menus[word] = b
         self.place()
         return b
 
+    def edit_view_menus(self, menus: dict[str, QMenu], pick: Callable[[str], None]) -> None:
+        """Edit Mode's own words in the place of Add and Object; its Select menu takes the place of the other."""
+        self._select_menus = (self.view_menus["Select"].menu(), menus["Select"])
+        at = self.hud_left.lay.indexOf(self.mode_btn) + 1
+        for i, (key, word) in enumerate((("vertex", "Vertex"), ("edge", "Edge"), ("face", "Face"), ("part", "Part"))):
+            b = HudButton("", f"{word} Select  ({i + 1})", f"select_{key}", checkable=True)
+            b.setAccessibleName(f"{word} Select")
+            b.setObjectName("editSelectMode")
+            b.clicked.connect(lambda _on=False, key=key: pick(key))
+            self.hud_left.lay.insertWidget(at + i, b)
+            self.select_buttons[key] = b
+        self.menu_slide.follow(menus["Select"])
+        for word, menu in menus.items():
+            if word != "Select":
+                self.add_view_menu(word, menu, f"What you can do in Edit Mode: {word}")
+                self.edit_words.add(word)
+        self._menus_for_mode()
+
+    def _menus_for_mode(self) -> None:
+        if not self.edit_words:
+            return
+        edit = self.mode == "edit"
+        self.view_menus["Select"].setMenu(self._select_menus[edit])
+        for word, b in self.view_menus.items():
+            b.setVisible(self._menu_fits(word))
+        for b in self.select_buttons.values():
+            b.setVisible(edit)
+
+    def _menu_fits(self, word: str) -> bool:
+        return word in ("View", "Select") or not self.edit_words or (word in self.edit_words) == (self.mode == "edit")
+
     # -- what the frame shows ------------------------------------------------------------------------
     def _scrub(self, frame: int) -> None:
         if self.on_scrub is not None:
             self.on_scrub(frame)
+
+    @staticmethod
+    def _frame_box(word: str, tip: str) -> QSpinBox:
+        f = WholeSpinBox()
+        f.setObjectName(f"stage{word}")
+        f.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        f.setRange(0, 1_000_000)
+        f.setKeyboardTracking(False)
+        f.setAlignment(Qt.AlignmentFlag.AlignRight)
+        f.setFixedWidth(52)
+        f.setToolTip(tip)
+        f.setAccessibleName(f"{word} frame" if word != "Frame" else "Current frame")
+        return f
 
     def _range_typed(self, _v: int) -> None:
         if self.on_range is not None:
@@ -1048,6 +1102,21 @@ class StageChrome(QObject):
         verb = self._last_verb.get(group, lead)
         self.on_verb("Pose" if verb == "Rig" and self.has_person() else verb)  # Rig mode is for hinges between solid parts
         self._light_tab()  # a refused switch keeps the old light
+
+    def add_bar_menus(self, menus: dict[str, QMenu]) -> None:
+        """The app's menus as words along the top, as in Blender. A window without the room for them has them under
+        the first button, which always holds them all."""
+        for i, (word, menu) in enumerate(menus.items()):
+            b = StageButton(word, "", kind="slab")
+            b.setObjectName(f"stageMenu_{word}")
+            b.setAccessibleName(f"{word} Menu")
+            b.setProperty("quiet", True)
+            b.setMenu(menu)
+            b.setPopupMode(StageButton.ToolButtonPopupMode.InstantPopup)
+            self.bar_slide.follow(menu)
+            self._arm_lay.insertWidget(1 + i, b)
+            self.bar_menus[word] = b
+        self.place()
 
     def _more_tabs_menu(self) -> None:
         m = QMenu(self.more_tabs)
@@ -1142,7 +1211,7 @@ class StageChrome(QObject):
 
     def set_light(self, label: str, shown: bool) -> None:
         """The lighting preset in use, shown while the view draws the shot's light."""
-        self._light_on = shown
+        self._light_on, label = shown, choice_name(label)
         if self.light_btn.text() != label or self.light_btn.isHidden() == shown:
             self.light_btn.setText(label)
             self.light_btn.setAccessibleName(f"Light: {label}")
@@ -1168,9 +1237,9 @@ class StageChrome(QObject):
         scene = self.scene_label.toolTip()
         lines = [self._camera] if self.show_name else []
         if self.show_info:
-            lines.append(f"({self._frame}) {scene}" + (f" | {self._selection}" if self._selection else ""))
+            lines.append(f"({self._frame}) {scene}" + (f" | {self._selection[:1].upper()}{self._selection[1:]}" if self._selection else ""))
         if self._mode_words:
-            lines.append(self._mode_words)
+            lines.append(self._mode_words[:1].upper() + self._mode_words[1:])
         if self._status_cut:  # too long for its place under the sidebar: the view says it whole
             lines.append(self._status[2])
         text = "\n".join(lines)
@@ -1252,6 +1321,13 @@ class StageChrome(QObject):
         self.mode_actions[self.mode].setChecked(True)  # refused: the old mode keeps its tick
 
     mode = "object"
+    why_not: Callable[[str], str] | None = None  # what a mode needs before it can start ("": nothing)
+
+    def _modes_can(self) -> None:
+        for key, _word, tip in MODE_ROW:
+            why = self.why_not(key) if self.why_not is not None and key != self.mode else ""
+            self.mode_actions[key].setEnabled(not why)
+            self.mode_actions[key].setToolTip(why or tip)
 
     def set_mode(self, mode: str, words: str | None = None) -> None:
         """The mode's name on its menu, and under the view's text what the mode has selected or in hand."""
@@ -1264,7 +1340,12 @@ class StageChrome(QObject):
             self.mode_btn.setText(word)
             self.mode_btn.setAccessibleName(word)
             self.mode_btn.updateGeometry()
+            self._menus_for_mode()
             self.place()
+
+    def set_select_mode(self, key: str) -> None:
+        for k, b in self.select_buttons.items():
+            b.setChecked(k == key)
 
     def set_hint(self, text: str, ms: int = 4000) -> None:
         """Show a one-line message above the bottom arm for ms (empty text hides it)."""
@@ -1332,12 +1413,15 @@ class StageChrome(QObject):
 
     def set_range(self, start: int, end: int) -> None:
         """The play range, in the Start and End fields (not while one is being typed in)."""
-        for key, v in (("start", start), ("end", end)):
-            f = self.range_fields[key]
-            if f.value() != v and not f.hasFocus():
-                f.blockSignals(True)
-                f.setValue(v)
-                f.blockSignals(False)
+        self._put(self.range_fields["start"], start)
+        self._put(self.range_fields["end"], end)
+
+    @staticmethod
+    def _put(f: QSpinBox, v: int) -> None:
+        if f.value() != v and not f.hasFocus():
+            f.blockSignals(True)
+            f.setValue(v)
+            f.blockSignals(False)
 
     def set_status(self, state: str, word: str, frame: int, end: int) -> None:
         c, glyph = state_mark(state)
@@ -1348,6 +1432,7 @@ class StageChrome(QObject):
     def set_frame(self, frame: int, end: int) -> None:
         """The playhead, on the ruler and in the view's text."""
         self.ruler.set_range(frame, end, self._cached)
+        self._put(self.frame_field, frame)
         self._frame = frame
         self._say()
 
@@ -1363,12 +1448,16 @@ class StageChrome(QObject):
         c, glyph, word = self._status
         fm = self.cook_label.fontMetrics()
         room = max(40, self._status_room - fm.horizontalAdvance(f"{glyph} ") - 4)
-        shown = fm.elidedText(word, Qt.TextElideMode.ElideRight, room)
+        shown = word
+        while fm.horizontalAdvance(shown) > room and " " in shown:  # whole words: "Sharpening…"
+            shown = shown.rstrip("…").rpartition(" ")[0] + "…"
+        shown = fm.elidedText(shown, Qt.TextElideMode.ElideRight, room)
         self._status_cut = shown != word
         text = f"<span style='color:{c}'>{glyph}</span> {shown}"
         if self.cook_label.text() != text:
             self.cook_label.setText(text)
             self.cook_label.setToolTip(f"{word}. {self.cache_text}")
+            self._foot_lay.activate()  # its new width now: the end of a longer word was cut until the next layout
             self.cook_label.setAccessibleName(word)
 
     _status_room = 120
@@ -1533,10 +1622,14 @@ class StageChrome(QObject):
             r.setHeight(self.region().height())
         return r
 
+    def header_floor(self) -> int:
+        """Where the view's own controls end, so that handles don't cross their words."""
+        return self.hud_y() + MIN_TARGET
+
     def picture_rect(self) -> QRect:
         """The part of the view nothing covers, where a camera's picture is framed: under the view's controls, beside the
         axis ball, over an open bottom panel."""
-        top = self.hud_y() + MIN_TARGET + 6
+        top = self.header_floor() + 6
         return QRect(self.leg_x() + 6, top, self.right_x() - self.axis_ball.width() - 8 - self.leg_x() - 6, self.free_floor() - 6 - top)
 
     def shot_size(self) -> tuple[int, int]:
@@ -1819,8 +1912,9 @@ class StageChrome(QObject):
         self._arm_lay.activate()  # its buttons take their places now, not on a later turn of the event loop
 
     def _fit_arm(self, room: int) -> None:
-        """Whole words always: short of room the saved word goes to its mark, the scene name shortens, the
-        workspaces stand closer together, and last those that do not fit move into More (the lit one stays)."""
+        """Whole words always: short of room the menus go under the first button, the saved word to its mark, the
+        scene name shortens, the workspaces stand closer together, and last those that do not fit move into More
+        (the lit one stays)."""
         tabs = list(self.tab_buttons.items())
         fm = self.scene_label.fontMetrics()
 
@@ -1845,7 +1939,9 @@ class StageChrome(QObject):
             b.setVisible(True)
         self.more_tabs.setVisible(False)
         self.scene_label.setVisible(True)
-        for short, px in ((False, 220), (True, 220), (True, 90), (True, 0)):
+        for words, short, px in ((True, False, 220), (True, True, 220), (False, False, 220), (False, True, 220), (False, True, 90), (False, True, 0)):
+            for b in self.bar_menus.values():
+                b.setVisible(words)
             self._saved_short = short
             self._saved_face()
             name(max(px, 1))
@@ -1927,9 +2023,9 @@ class StageChrome(QObject):
         foot_w = side - 2 * PAD if on else 250
         if W > 1100:  # a wide font: the foot reaches past the sidebar before the status loses its shortest words
             fm = self.cook_label.fontMetrics()
-            foot_w = max(foot_w, self._foot_need() + fm.horizontalAdvance("■ Not simulated") + 8)
+            foot_w = max(foot_w, self._foot_need() + fm.horizontalAdvance("■ Not simulated yet") + PAD + 8)
         vw = W - MARGIN - start
-        self._status_room = foot_w - self._foot_need()
+        self._status_room = foot_w - PAD - self._foot_need()  # (the foot is that much narrower)
         self._status_face()
         self._foot_w = foot_w
         self.view_l.leg.hide()  # the sidebar and the foot are laid straight on the L
@@ -2019,8 +2115,8 @@ class StageChrome(QObject):
             x0, x1, y = area.left() + 6, area.right() - 4, area.top() + 3
         for w in (self.hud_left, self.hud_right):
             w.show()
-        for b in self.view_menus.values():
-            b.setVisible(True)
+        for word, b in self.view_menus.items():
+            b.setVisible(self._menu_fits(word))
 
         def size(row: HudRow) -> int:
             row.lay.invalidate()
@@ -2029,7 +2125,7 @@ class StageChrome(QObject):
             return w
 
         left, right = size(self.hud_left), size(self.hud_right)
-        for b in reversed(list(self.view_menus.values())):
+        for b in reversed([b for word, b in self.view_menus.items() if self._menu_fits(word)]):
             if left + right + 16 <= x1 - x0:
                 break
             b.setVisible(False)
@@ -2079,6 +2175,7 @@ class StageChrome(QObject):
             return
         W, H = self.host.width(), self.host.height()
         self.compact = W < COMPACT_W
+        self.frame_field.setVisible(not self.compact)
         lay = self.pin_lay()
         if self.on_pin_state is not None and self.bench.edge is not None:
             self.on_pin_state(lay is not None)
@@ -2099,9 +2196,12 @@ class StageChrome(QObject):
             self.pin_frame.hide()
         slots = self.slots()
         shot = self.shot_rect()
-        self.hint.resize(min(self.hint_label.sizeHint().width(), max(120, self.right_x() - self.left_x())),
-                         self.hint_label.sizeHint().height())
-        hint_x, hint_y = max(self.left_x(), (shot.width() - self.hint.width()) // 2), self.free_floor() - self.hint.height()
+        view = self.split.main_rect()  # with the shot split, the line stays inside the view it speaks of
+        if view is None or view.isEmpty():
+            view = QRect(self.left_x(), 0, self.right_x() - self.left_x(), 0)
+        self.hint.resize(min(self.hint_label.sizeHint().width(), max(120, view.width() - 12)), self.hint_label.sizeHint().height())
+        middle = shot.width() // 2 if self.split.main_rect() is None else view.center().x()
+        hint_x, hint_y = max(view.left(), middle - self.hint.width() // 2), self.free_floor() - self.hint.height()
         low = next(((n, r) for n, r in slots.items() if DRAWERS[n][0] == "bottom" and n not in held | inside), None)
         if low is not None:  # in an open bottom panel's title row, between its title and its buttons, when it fits there
             free = self.drawers[low[0]].title_room(low[1].width())
@@ -2149,9 +2249,9 @@ class StageChrome(QObject):
     def focus_order(self) -> list[QWidget]:
         """Tab order: the top arm, the tool column, the view's own controls, the bottom arm, then the sidebar's
         tabs. Only what is shown takes part."""
-        arm = [self.menu_btn, *self.tab_buttons.values(), self.more_tabs, self.undo_btn, self.redo_btn, self.search_btn]
+        arm = [self.menu_btn, *self.bar_menus.values(), *self.tab_buttons.values(), self.more_tabs, self.undo_btn, self.redo_btn, self.search_btn]
         leg = [*self.verb_buttons.values(), *self.tool_buttons.values()]
-        view = [self.mode_btn, *self.view_menus.values(), self.show_btn, *self.view_buttons.values(), self.light_btn,
+        view = [self.mode_btn, *self.select_buttons.values(), *self.view_menus.values(), self.pivot_btn, self.show_btn, *self.view_buttons.values(), self.light_btn,
                 self.heat_scale, *self.nav_buttons.values()]
         bottom = [*self.drawer_buttons.values(), *self.transport.values(), self.ruler, self.jobs_btn, self.cancel_btn,
                   *self.range_fields.values(), self.side_btn]

@@ -46,7 +46,7 @@ def _settle(app):
 def test_terrain_bench_big_shot_map_card_and_bottom_frame(app, win):
     from orrunfx.app.stage.window import VERBS
 
-    assert next(v for v in VERBS if v.name == "Terrain").group == "World"
+    assert next(v for v in VERBS if v.name == "Terrain").group == "Terrain"
     win._stage_verb("Terrain")
     _settle(app)
     st, card = win.stage, win.map_card
@@ -92,7 +92,7 @@ def _small(win, app, name="hills"):
     kept = TP.PRESETS[name]
     TP.PRESETS[name] = {**kept, "world": {**kept["world"], "size": 97, "cell": 60.0}}
     try:
-        g = win.terrain_panel.gallery
+        g = next(g for group, g in win.terrain_panel.galleries.items() if name in TP.GROUPS[group])
         at = next(g.item(i) for i in range(g.count()) if g.item(i).text() == choice_name(kept["label"]))
         g.itemClicked.emit(at)
         wait_until(lambda: not win.busy and win.terrain_watch.terrain is not None, 60, pump=app.processEvents)
@@ -179,14 +179,24 @@ def test_the_first_look_fills_the_shot_beside_the_map_card(app, win):
 
     win._stage_verb("Terrain")
     _settle(app)
+    v = win.viewport
+    v.glide_ms = 60  # Smooth View on, as in the app: the fit after it was lost, and the view stayed under the land (judges, 2026-12-28)
     win.engine.terrain_start("dune_sea")
     win._frame_when_seen = win.engine.scene.graph["display"]
     win._refresh_scene()
     wait_until(lambda: win._frame_when_seen is None, 60, pump=app.processEvents)
-    v = win.viewport
+    wait_until(lambda: v._glide_anim is None, 60, pump=app.processEvents)
     xy, _ = v.camera.project(np.array(list(itertools.product(*np.stack(v.scene_bounds(), 1)))), v.width(), v.view_height())
     card = v.mapFromGlobal(win.map_card.mapToGlobal(win.map_card.rect().topLeft())).x()
     assert xy[:, 0].min() > 0 and xy[:, 0].max() <= card + 2 and np.ptp(xy[:, 0]) > 0.6 * card
+
+
+def test_a_new_land_is_selected_and_its_page_stays_open(app, win):
+    win.add_terrain("dune_sea")
+    wait_until(lambda: win.selected_node == "terrain_build", 60, pump=app.processEvents)
+    _settle(app)
+    assert win.stage.selection_text == "Terrain" and win.selected_node == "terrain_build"
+    assert win.terrain_panel.isVisibleTo(win)
 
 
 def test_settings_show_the_land_and_change_it(app, win):
@@ -215,7 +225,7 @@ def test_cancel_stops_the_work_and_the_next_change_starts_it_again(app, win):
     failed = []
     win.worker.failed.connect(failed.append)
     panel = win.terrain_panel
-    g = panel.gallery
+    g = panel.galleries["Mountains"]
     g.itemClicked.emit(g.item(0))  # at full size
     wait_until(lambda: panel.cancel_btn.isVisible() and win.terrain_watch.terrain is not None, 60, pump=app.processEvents)
     panel.cancel_btn.click()
@@ -242,7 +252,7 @@ def test_picking_another_land_stops_the_work_on_the_one_before(app, win, monkeyp
     _settle(app)
     win.geo_jobs.sync = False
     panel = win.terrain_panel
-    g = panel.gallery
+    g = panel.galleries["Mountains"]
     at_work, over = threading.Event(), threading.Event()
     status = win.engine.node_status
 
@@ -303,7 +313,7 @@ def test_cancel_just_after_the_land_is_laid_leaves_its_quick_look(app, win, monk
         return out
 
     monkeypatch.setattr(win.engine, "terrain_start", late)
-    panel.gallery.itemClicked.emit(panel.gallery.item(0))
+    panel.galleries["Mountains"].itemClicked.emit(panel.galleries["Mountains"].item(0))
     wait_until(laid.is_set, 60, pump=app.processEvents)
     win._on_progress("terrain_start", 1, 2, "")  # (land it still knows from before comes without a word)
     panel.cancel_btn.click()
@@ -319,7 +329,7 @@ def test_with_a_terrain_the_card_draws_it_and_build_bakes_a_tile(app, win):
     win._stage_verb("Terrain")
     _settle(app)
     card, panel = win.map_card, win.terrain_panel
-    assert not panel.build_btn.isEnabled() and "no terrain yet" in panel.status.text().lower() and panel.start_box.isVisible()
+    assert not panel.build_btn.isEnabled() and "no terrain" in panel.status.text().lower() and panel.start_box.isVisible()
     _small(win, app)
     wait_until(lambda: not win.busy and win.terrain_watch.terrain is not None, 30, pump=app.processEvents)
     wait_until(lambda: win.terrain_watch.current() is not None, 60, pump=app.processEvents)  # made off the UI thread
@@ -373,7 +383,7 @@ def test_a_place_on_its_way_says_how_far_it_is_and_can_be_cancelled(app, win, mo
 
 def test_landform_pictures_stand_side_by_side(win, app):
     """The picker uses the panel's whole width, and in the app's own look each cell holds the picture with its name."""
-    g = win.terrain_panel.gallery
+    g = win.terrain_panel.galleries["Mountains"]
     win.terrain_panel.setParent(None)
     win.terrain_panel.setStyleSheet(app.styleSheet() or win.styleSheet())
     win.terrain_panel.show()

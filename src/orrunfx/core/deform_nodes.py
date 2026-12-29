@@ -24,7 +24,7 @@ def _bounds(f) -> tuple[np.ndarray, np.ndarray]:
     return f.recipe().bounds()
 
 
-@node("field_simple_deform", "Field Simple Deform", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+@node("field_simple_deform", "Simple Deform", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
       params={"mode": ParamSpec("Mode", choices=("bend", "twist", "taper", "stretch"),
                                 help="bend: curl along the axis; twist: turn about it; taper: grow or shrink along "
                                      "it; stretch: lengthen it (keeping the volume)"),
@@ -58,7 +58,7 @@ def _simple(ctx, inputs, p):
     return _build(ctx, {"kind": "deform", "child": f.root, **rn}, [f])
 
 
-@node("field_wave", "Field Wave", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+@node("field_wave", "Wave", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
       params={"amplitude": ParamSpec("Height", "m", -1.0, 1.0, -0.1, 0.1, 0.001, 4, help="How far the wave moves it"),
               "wavelength": _len("Wavelength", "Length of one wave", 1e-4, (0.01, 1.0)),
               "phase": ParamSpec("Phase", "°", -3600.0, 3600.0, -180.0, 180.0, 1.0, 1, help="Slides the wave along"),
@@ -89,7 +89,7 @@ def _points(ctx, text: str, count: int) -> list:
     return [[float(v) for v in q] for q in pts]
 
 
-@node("field_lattice_deform", "Field Lattice", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+@node("field_lattice_deform", "Lattice", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
       params={"counts": ParamSpec("Points", "", 2, 4, 2, 4, 1, 0, vector=True,
                                   help="Lattice points along x, y and z (2 to 4)"),
               "offsets": ParamSpec("Offsets", text=True, max_len=20_000,
@@ -112,7 +112,7 @@ def _lattice(ctx, inputs, p):
                         "lo": [float(v) - m for v in lo], "hi": [float(v) + m for v in hi]}, [f])  # fmt: skip
 
 
-@node("field_texture_displace", "Field Texture Displace", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+@node("field_texture_displace", "Displace", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
       params={"source": ParamSpec("Source", choices=("noise", "image"), help="noise: fractal noise; image: a height "
                                                                             "map projected along the axis"),
               "amplitude": ParamSpec("Depth", "m", -0.2, 0.2, -0.01, 0.01, 0.0001, 5, help="How far it pushes out"),
@@ -138,7 +138,7 @@ def _texture(ctx, inputs, p):
     return _build(ctx, rn, [f])
 
 
-@node("field_shrinkwrap", "Field Shrinkwrap", "field", "field",
+@node("field_shrinkwrap", "Shrinkwrap", "field", "field",
       inputs=[FIELD_IN, Socket("target", "field")], outputs=[FIELD_OUT],
       params={"offset": ParamSpec("Offset", "m", -1.0, 1.0, -0.02, 0.02, 0.0005, 4,
                                   help="Gap between the target's surface and the wrapped layer"),
@@ -158,7 +158,7 @@ def _shrinkwrap(ctx, inputs, p):
                   [f, t], parts=nodes)
 
 
-# -- Field Filter -----------------------------------------------------------------------------------------------
+# -- Fillet Edges -----------------------------------------------------------------------------------------------
 _FILTER_CACHE: dict = {}  # (input key, params) -> (field node, band store): a filter is a grid pass, cook it once
 
 
@@ -209,7 +209,7 @@ def _corrected(ctx, inputs, p):
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
 
 
-@node("field_filter", "Field Filter", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+@node("field_filter", "Fillet Edges", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
       params=_FILTER_PARAMS, defaults=_FILTER_DEFAULTS, summary="{filter}[ {radius}]")  # fmt: skip
 def _filter(ctx, inputs, p):
     """Fillet every inside corner at once (the OpenVDB rule), round outside corners, cut a flat bevel on every outside

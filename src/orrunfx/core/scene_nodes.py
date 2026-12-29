@@ -32,8 +32,8 @@ def constant(m: np.ndarray) -> Matrix:
 
 
 # -- the camera ---------------------------------------------------------------------------------------------------------------------
-@value_node("scene_camera", "Active Camera", options={"near": (num("Near", 0.1, 1e-6, unit="m", help="Where the view matrix starts").spec, 0.1),
-                                                      "far": (num("Far", 1000.0, 1e-3, unit="m", help="Where the view matrix ends").spec, 1000.0)},
+@value_node("scene_camera", "Active Camera", options={"near": (num("Clip Start", 0.1, 1e-6, unit="m", help="Where the view matrix starts").spec, 0.1),
+                                                      "far": (num("Clip End", 1000.0, 1e-3, unit="m", help="Where the view matrix ends").spec, 1000.0)},
             outs=("place", "position", "toward", "lens", "angle", "sensor", "aspect", "target_distance", "view"),
             summary="Where the camera is and what it sees")  # fmt: skip
 def _camera(S, p, ctx):

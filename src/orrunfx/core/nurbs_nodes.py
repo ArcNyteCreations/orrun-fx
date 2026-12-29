@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Field NURBS Surface: a sheet, tube, sphere, torus or your own control net as an exact field (the distance is to the
+"""NURBS Surface: a sheet, tube, sphere, torus or your own control net as an exact field (the distance is to the
 surface itself, not to a mesh of it). docs/CURVES.md."""
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ def surface_of(node_id: str, params: dict) -> dict:
         raise GraphError(f"node {node_id!r}: {e}") from None
 
 
-@node("field_nurbs_surface", "Field NURBS Surface", "field", "field", inputs=[], outputs=[FIELD_OUT],
+@node("field_nurbs_surface", "NURBS Surface", "field", "field", inputs=[], outputs=[FIELD_OUT],
       params={"shape": ParamSpec("Shape", choices=NS.SHAPES, help="A preset, or custom: the control points as edited"),
               "width": _len("Width", "Sheet: size along x", 1e-4, (0.01, 2.0)),
               "depth": _len("Depth", "Sheet: size along y; tube: its height", 1e-4, (0.01, 2.0)),

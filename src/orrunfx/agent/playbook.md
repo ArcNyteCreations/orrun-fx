@@ -13,7 +13,7 @@ scene, then builds one: an alcove in a spaceship wall that holds a pod, from the
    and panels get a sharp or chamfered one. Soft seams everywhere look like bubbles.
 3. **Build it the way it is made.** Give each part its thickness, its material, a gap to its neighbor (4 to 15 mm) and bolts.
    Real gaps cast real shadows, and the parts then come off where real ones would.
-4. **Give a hero object an inside.** Wood rings, ribs, bars and layers (Field Inside) show as soon as something cuts or
+4. **Give a hero object an inside.** Wood rings, ribs, bars and layers (Interior) show as soon as something cuts or
    breaks it.
 5. **Let the story mark the set.** Dents, holes, cuts, soot, rust, frost and worn edges are nodes after the clean part, each
    starting at its own frame. The clean set stays underneath, so you can still change the shape, and the marks stay where they hit.
@@ -27,7 +27,7 @@ scene, then builds one: an alcove in a spaceship wall that holds a pod, from the
 | Ship, lab, vault, machine | Curved plate with bevels, layers with gaps, Parts for anything bolted |
 | Cave, cliff, ruin | Big shapes joined with a soft seam, then cuts; rock layers inside |
 | House, cabin, street | Boxes and outlines with real wall thickness; wood grain and rings inside |
-| Creature, plant, organ | Soft seams, one Field Material for each tissue |
+| Creature, plant, organ | Soft seams, one Physical Material for each tissue |
 | A set that is destroyed | Build it clean, tag materials, simulate, keep the damage |
 
 **Indie film:** one alcove, built once, gives the wide shot, the close-up and the wreck. Change the light and the marks, not the
@@ -41,7 +41,7 @@ the damage work after it.
 - **The quick view lies about edges.** `scene_image()` uses 96 cells, which rounds small bevels off and hides narrow gaps.
   Judge with `scene_image(detail=400)`, and use `focus="name"` to look at one part closely.
 - **One look for each part.** Give each part its own `object_look`. That also shows it: a scene can show many parts at once,
-  while the display flag shows one. A union has one look, so join only what shares a finish. Field Material says what a part
+  while the display flag shows one. A union has one look, so join only what shares a finish. Physical Material says what a part
   is made of for simulations; it doesn't color it.
 - **Bare metal in the dark is black.** `metallic=1.0` shows only what it reflects. Use painted steel (`metallic=0.0`) for walls and keep bare
   metal for worn edges, rails and bolts.
@@ -57,7 +57,7 @@ the damage work after it.
 - **Dents need metal behind them.** On a thin plate keep a dent shallow (a 40 mm dent tore a hole in a 4 mm cover). Make one blow from two or three
   overlapping dents of different sizes; a single one is a perfect bowl.
 - **`field_cut` does not find the surface.** `field_dent` moves to it by itself; a cut's points must lie on it, or nothing shows.
-- **A mark goes on its own node.** Damage tools want a Field Damage node after the part; show that one and hide the clean one.
+- **A mark goes on its own node.** Damage tools want a Damage node after the part; show that one and hide the clean one.
 - **Paint takes over from the look.** A painted part no longer uses its `object_look`, so make the first layer a plain coat over
   everything, then add wear and soot on top. Paint colors are linear, look colors are sRGB: 0.5 in a look is 0.21 in paint.
 - **Noise is measured in meters.** `scale: 0.15` in a mask makes 15 cm patches; `scale: 9` is so big it is one even tone.
@@ -134,9 +134,9 @@ with a hard corner at each end. The cut gets a 4 cm chamfer, the wall's own edge
 
 **Look for:** smooth sides, four clear corners, one even line of light round the opening.
 
-**By hand:** add a Field Outline node, set its Shape to lasso and draw the wall. The third number of its Size is the thickness, and
+**By hand:** add an Outline node, set its Shape to lasso and draw the wall. The third number of its Size is the thickness, and
 turning it 90 degrees about X stands it up. Add a second outline for the
-opening and wire both into a Field Boolean set to Subtract, with a Chamfer seam.
+opening and wire both into a Boolean set to Subtract, with a Chamfer seam.
 
 **Makes:** `frame` (the wall)
 
@@ -158,7 +158,7 @@ gaps. The wall around it is covered in 5 cm plates, parted along swung lines, be
 
 **Look for:** three depths (wall, plates, trim) and dark gaps that follow the curve.
 
-**By hand:** copy the opening's outline, scale it up, and give it its own thickness. Cut the lines with Field Spline nodes that have a
+**By hand:** copy the opening's outline, scale it up, and give it its own thickness. Cut the lines with Spline nodes that have a
 rectangular Profile.
 
 **Makes:** `trim` and `cheeks`
@@ -202,7 +202,7 @@ The pod is a plain capsule here. Put your own hero object in its place.
 
 **Look for:** something at every depth from the step to the back wall, and small rounded welds where the tubes meet.
 
-**By hand:** Field Box and Field Cylinder with a flat corner style; Field Spline for hoses and rails; Field Boolean with a Round seam only for the welds.
+**By hand:** Cube and Cylinder with a flat corner style; Spline for hoses and rails; Boolean with a Round seam only for the welds.
 
 **Makes:** `back_wall`, `shell`, `step`, `hoses`, `rails` and `pod`
 
@@ -337,9 +337,9 @@ layer puts soot on the step from the frame of the exhaust on.
 **Look for:** the trim clean at frame 0 and marked at frame 20. Change the opening's curve a little afterwards: the marks stay where they hit.
 
 **Going further:** `field_to_physical(cover)` hands the cover to the metal simulation with its bolts; throw something at it, and
-`field_damage_from_sim` keeps the dents in a Field Damage node after the cover. `field_grow` adds frost to a cold hose, or rust over the years.
+`field_damage_from_sim` keeps the dents in a Damage node after the cover. `field_grow` adds frost to a cold hose, or rust over the years.
 
-**By hand:** add a Field Damage node after the trim. There is no dent or scrape tool to click yet, so use Build This Step in the
+**By hand:** add a Damage node after the trim. There is no dent or scrape tool to click yet, so use Build This Step in the
 app's lesson, a script or your AI for those. The paint layers can all be made in the **Paint** tab.
 
 **Makes:** `trim_hit` and `trim_hit_paint`, shown in place of `trim`, and `step_paint` in place of `step`

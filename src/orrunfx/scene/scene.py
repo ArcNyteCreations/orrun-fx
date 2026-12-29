@@ -50,6 +50,9 @@ class Settings:
     rigid_iterations: int = 0
     # Scene > Units: what lengths are shown and typed in (lengths.py; "": bare numbers). Every length here is in metres.
     length_unit: str = "m"
+    # the shot's first and last frame, as set on the timeline (Blender's Frame Start and End); frame_end 0: not set yet
+    frame_start: int = 0
+    frame_end: int = 0
 
 
 @dataclass

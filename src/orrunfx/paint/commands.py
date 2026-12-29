@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Scene paint commands (MCP group ``paint``): paint a field node's surface through the Field Paint node after it
+"""Scene paint commands (MCP group ``paint``): paint a field node's surface through the Paint Surface node after it
 (made on first use). Each change is one undo step; the stack is plain data an agent can read back
 (``paint_layers``) and its result seen with ``render_final``, ``scene_image`` or ``capture_view``."""
 
@@ -138,7 +138,7 @@ class PaintCommands:
         def field(self, node: str, frame: float = 0.0, graph: dict | None = None) -> Any: ...
 
     def _paint_host(self, node: str) -> str | None:
-        """The Field Paint node that paints ``node``: itself, or the one its field feeds; None if none yet."""
+        """The Paint Surface node that paints ``node``: itself, or the one its field feeds; None if none yet."""
         g = self.scene.graph
         if not isinstance(node, str) or node not in g["nodes"]:
             raise _err(f"no node {node!r}")
@@ -166,7 +166,7 @@ class PaintCommands:
             raise _err(str(e)) from None
 
     def _paint_under(self, node: str):
-        """The field a Field Paint node (or the node it will be put after) paints: the field under the paint."""
+        """The field a Paint Surface node (or the node it will be put after) paints: the field under the paint."""
         host = self._paint_host(node)
         if host is None:
             return self.field(node)
@@ -176,7 +176,7 @@ class PaintCommands:
         return None
 
     def _set_paint_stack(self, node: str, label: str, edit) -> dict:
-        """Change the stack of ``node``'s Field Paint (``edit(list) -> result``), one undo step."""
+        """Change the stack of ``node``'s Paint Surface (``edit(list) -> result``), one undo step."""
         host = self._paint_host(node)
         stack = copy.deepcopy(self._paint_stack(host))
         result = edit(stack)
@@ -204,7 +204,7 @@ class PaintCommands:
 
     # -- reading --------------------------------------------------------------------------------------------------
     def paint_layers(self, node: str) -> dict:
-        """The paint layers on field node ``node`` (or of Field Paint node ``node``), bottom first. Each layer, mask and
+        """The paint layers on field node ``node`` (or of Paint Surface node ``node``), bottom first. Each layer, mask and
         texture is a node in the graph and says which (``node``); change it here or there. They are fill layers
         (channels with their sources), paint layers (their brush strokes) and folders (their own ``layers``), each
         with its masks and generators, as data paint_set_layer takes back. A layer in a folder is named by a path:
@@ -270,7 +270,7 @@ class PaintCommands:
 
     # -- layers and folders ----------------------------------------------------------------------------------------
     def paint_add_layer(self, node: str, layer: dict, index: int = -1, folder: str | int | None = None) -> dict:
-        """Add a layer to field node ``node``'s surface (a Field Paint node is put after it on first use).
+        """Add a layer to field node ``node``'s surface (a Paint Surface node is put after it on first use).
         A fill layer: {"name", "opacity", "channels": {channel: source}, "masks": [...], "blend": {channel: mode}}.
         Channels: albedo (linear ACEScg rgb), roughness, metal, specular, normal, anisotropy, tangent, emission
         (linear rgb), height (mm), opacity, coat. Sources: {"value": v}, {"noise": {scale, octaves, roughness,

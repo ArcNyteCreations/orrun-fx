@@ -19,6 +19,7 @@ from ..village.style import COVERS
 from .draw_modes import DrawMode, _Box, _fit
 from .ui_results import UiResults
 from .widgets import PropPanel
+from .widgets import RealSpinBox
 
 NOTE = "Village · click a building · drag to move it · [ ] turn · Delete take it out · Esc let go · Tab: Object"
 NODES = ("village_people", "village_buildings", "village_layout", "village_build")
@@ -307,7 +308,7 @@ class VillageBox(_Box):
             ("deep", "Deep", "Meters from front to back", 1.0, 60.0, 0.5, 1),
             ("storeys", "Storeys", "Floors above each other", 1.0, 12.0, 1.0, 0),
         )):  # fmt: skip
-            s = QDoubleSpinBox()
+            s = RealSpinBox()
             s.setRange(lo, hi)
             s.setSingleStep(step)
             s.setDecimals(dec)
@@ -363,7 +364,7 @@ class VillageBox(_Box):
         p = m.places.get(m.picked)
         mine = m.changes() if p is not None else {}
         if p is None:
-            self.why.setText("Click a building in the shot, or pick one above." + (f" No room was found for: {', '.join(m.left[:8])}." if m.left else ""))
+            self.why.setText("Click a building in the view, or pick one above." + (f" No room was found for: {', '.join(m.left[:8])}." if m.left else ""))
         else:
             self.why.setText(p.need.why + (". Changed by hand." if mine else "."))
             main = p.design.parts[0] if p.design.parts else None

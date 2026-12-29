@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Edit mode on fields (M1): the Field Edit node's op list, applied on named features at cook time.
+"""Edit mode on fields (M1): the Edit Shape node's op list, applied on named features at cook time.
 
-Hand edits on one object go into one Field Edit node after it: an ordered list of ops, each aimed at a named
+Hand edits on one object go into one Edit Shape node after it: an ordered list of ops, each aimed at a named
 feature (``fields.features``: ``hull.+z``, ``hull.+z|hull.-y``, ``hull.+x+y+z``, ``hull``). Every cook resolves
 the names again on whatever comes in, so an upstream change (the hull gets taller) re-applies the whole list;
 an op whose feature is gone, or that no longer fits, turns red with the reason and the rest keep working. Ops on
@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import copy
 import json
+from itertools import pairwise
 
 import numpy as np
 
@@ -53,7 +54,7 @@ TAKES = {"move": ("face", "part", "edge", "corner"), "rotate": ("part", "face", 
          "loopcut": ("edge",), "rip": ("edge",), "fill": ("face", "part"), "delete": ("part",), "cage": ("part",),
          "knife": ("corner", "edge", "face"), "bridge": ("face",), "slide": ("edge", "corner"), "merge": ("corner", "edge", "face", "part"),
          "dissolve": ("face", "edge", "corner"), "spin": ("face",), "crease": ("edge",)}  # fmt: skip
-CAGE_ONLY = "needs a poly cage: a box, cylinder or sphere can't express it"
+CAGE_ONLY = "needs a cage"
 
 
 class OpError(FieldError):
@@ -85,7 +86,7 @@ def parse(text: str) -> list[dict]:
     if not isinstance(ops, list):
         raise FieldError("ops must be a JSON list")
     if len(ops) > MAX_OPS:
-        raise FieldError(f"at most {MAX_OPS} ops in one Field Edit node (expand it into several)")
+        raise FieldError(f"at most {MAX_OPS} ops in one Edit Shape node (expand it into several)")
     for i, op in enumerate(ops):
         check(op, i)
     return ops
@@ -249,7 +250,7 @@ def targets_of(op: dict) -> list[str]:
 
 
 def keyed(ops_text) -> bool:
-    """Whether any op in a Field Edit node's ops text has keys (then its result changes with the frame)."""
+    """Whether any op in a Edit Shape node's ops text has keys (then its result changes with the frame)."""
     if not isinstance(ops_text, str) or '"keys"' not in ops_text:
         return False
     try:
@@ -386,6 +387,8 @@ def _move_face(w: _Work, feat: F.Feature, d: float) -> None:
             raise OpError(f"{shape}'s corner radius would be bigger than the box")
         n["size"] = size
         shift[ax] = 0.5 * delta * sgn
+        out = sgn * R[:, ax]
+        _bevels_follow(w, shape, face=(out, float(out @ (t + 0.5 * s * float(w.r.nodes[shape]["size"][ax]) * out)), delta * s))
     elif role in ("+z", "-z") and k in ("cylinder", "cone"):
         grow("height", delta)
         shift[2] = 0.5 * delta * (1.0 if role[0] == "+" else -1.0)
@@ -432,6 +435,7 @@ def _move_part(w: _Work, shape: str, vec) -> None:
     _, t, _ = F.frame(n)
     n.setdefault("transform", {})["translate"] = [float(v) for v in t + np.asarray(vec, np.float64)]
     w.put(shape, n)
+    _bevels_follow(w, shape, move=vec)
 
 
 def _pivot(w: _Work, shape: str, op: dict) -> np.ndarray:
@@ -451,6 +455,7 @@ def _rotate_part(w: _Work, shape: str, deg, pivot: np.ndarray) -> None:
     tr["rotate"] = _euler(Rd @ R)
     tr["translate"] = [float(v) for v in c2 - off]
     w.put(shape, n)
+    _bevels_follow(w, shape, R=Rd, pivot=pivot - off)
 
 
 def _scale_part(w: _Work, shape: str, fac, pivot: np.ndarray) -> None:
@@ -498,6 +503,7 @@ def _scale_part(w: _Work, shape: str, fac, pivot: np.ndarray) -> None:
     c = off + t
     n.setdefault("transform", {})["translate"] = [float(v) for v in pivot + fac * (c - pivot) - off]
     w.put(shape, n)
+    _bevels_follow(w, shape, scale=fac, pivot=pivot - off)
 
 
 def _grow_on_face(w: _Work, feat: F.Feature, opid: str, depth: float, inset: float) -> None:
@@ -544,13 +550,12 @@ def _grow_on_face(w: _Work, feat: F.Feature, opid: str, depth: float, inset: flo
         for i in others:
             size[i] = 2.0 * h[i] - 2.0 * inset
             if size[i] <= tiny:
-                raise OpError(f"an inset of {inset * 1000:g} mm is wider than {feat.name} "
-                              f"({2 * h[i] * 1000:.4g} mm across)")  # fmt: skip
+                raise OpError(f"the inset is wider than {feat.name}")
         new = {"kind": "box", "size": size, "transform": xf}
     else:  # a cap: a cylinder on it
         rad = h[0] - inset
         if rad <= tiny:
-            raise OpError(f"an inset of {inset * 1000:g} mm is wider than {feat.name} ({2 * h[0] * 1000:.4g} mm across)")
+            raise OpError(f"the inset is wider than {feat.name}")
         new = {"kind": "cylinder", "radius": float(rad), "height": float(thick), "transform": xf}
     w.put(opid, new, True)
     w.join(opid, opid, cut)
@@ -777,7 +782,7 @@ def _offset_poly(poly: np.ndarray, d: float, shown: float | None = None) -> np.n
     out = np.asarray(out)
     e2 = np.roll(out, -1, 0) - out
     if _area(out) <= 0 or np.any(np.einsum("ij,ij->i", e, e2) <= 0):
-        raise OpError(f"an inset of {(d if shown is None else shown) * 1000:g} mm is wider than the face")
+        raise OpError(f"an inset of {d if shown is None else shown:.4g} m is wider than the face")
     return out
 
 
@@ -822,6 +827,10 @@ def _bevel(w: _Work, feat: F.Feature, opid: str, radius: float, profile: str, se
     s0, s1 = feat.info["s0"], feat.info["s1"]
     if s1 - s0 < 2.0 * radius:
         raise OpError(f"{feat.name} is {(s1 - s0) * 1000:.4g} mm long: too short for a {radius * 1000:g} mm bevel")
+    own = {r["shape"] for r in feat.refs} == {feat.owner} and w.r.nodes[feat.owner]["kind"] == "box"
+    if own and not segments and profile in ("round", "chamfer", "smooth"):
+        _bevel_own_edge(w, feat.owner, opid, E, n0, n1, radius, profile)
+        return
     convex = _convex(w, E + 0.5 * (s0 + s1) * d, d, n0, n1)
     mid = E + 0.5 * (s0 + s1) * d
     sg = 1.0 if convex else -1.0
@@ -849,7 +858,13 @@ def _bevel(w: _Work, feat: F.Feature, opid: str, radius: float, profile: str, se
         w.put(opid, {"kind": "intersect", "children": [f"{opid}/sliver", f"{opid}/extent"]}, True)
     else:  # a polygon section swept along the edge: segments, or a custom profile shape
         T0, T1 = E + radius * t0, E + radius * t1
-        pts = [E, *profile_points(T0, T1, E, profile, int(segments), float(shape))]
+        rim = profile_points(T0, T1, E, profile, int(segments), float(shape))
+        if own and (profile != "curve" or shape >= 0.25):  # it bulges: flat cuts
+            _bevel_own_edge(w, feat.owner, opid, E, n0, n1, radius, "flat", rim)
+            return
+        # past the two faces: where a cut's side lies in a face, what is left has no thickness and draws as teeth
+        pad = sg * 0.5 * radius
+        pts = [E + pad * (n0 + n1) / max(1.0 + float(n0 @ n1), 0.2), T0 + pad * n0, *rim, T1 + pad * n1]
         X = t0
         Y = np.cross(d, X)
         p2 = [[float((p - E) @ X), float((p - E) @ Y)] for p in pts]
@@ -858,6 +873,66 @@ def _bevel(w: _Work, feat: F.Feature, opid: str, radius: float, profile: str, se
         w.put(opid, {"kind": "profile", "points": p2, "depth": float(s1 - s0),
                      "transform": {"translate": [float(v) for v in org], "rotate": _euler(Rb)}}, True)  # fmt: skip
     w.join(opid, opid, convex)
+
+
+def _bevel_own_edge(w: _Work, shape: str, opid: str, E, n0, n1, radius: float, profile: str, rim: list | None = None) -> None:
+    """A bevel between two faces of one box: the box is kept inside those two faces with their edge blended. A cut laid over the
+    old corner instead leaves a surface of no thickness where the faces were, which draws as teeth along the bevel. ``rim``: the
+    section's corners from one face to the other, one flat cut between each two."""
+    pol, off = F.placement(w.r, shape)
+    both = [f"{opid}/f0", f"{opid}/f1"]
+    if rim is not None:
+        d = np.cross(n0, n1)
+        cuts = []
+        for i, (a, b) in enumerate(pairwise(rim)):
+            n = np.cross(d, b - a)
+            size = float(np.linalg.norm(n))
+            if size < 1e-12:
+                continue
+            n *= (1.0 if n @ (n0 + n1) > 0 else -1.0) * pol / size
+            cuts.append(f"{opid}/s{i}")
+            w.put(cuts[-1], {"kind": "halfspace", "normal": [float(v) for v in n], "offset": float(n @ (a - off))}, True)
+    for k, n in zip(both, (n0, n1), strict=True):  # (a cutter's faces point into the hole it makes)
+        n = pol * np.asarray(n, np.float64)
+        w.put(k, {"kind": "halfspace", "normal": [float(v) for v in n], "offset": float(n @ (E - off))}, True)
+    w.put(f"{opid}/fit", {"kind": "intersect", "children": both, "blend": profile, "radius": radius} if rim is None else
+          {"kind": "intersect", "children": [both[0], *cuts, both[1]]}, True)
+    parent, _ = w.parent_of(shape)
+    w.put(opid, {"kind": "intersect", "children": [shape, f"{opid}/fit"]}, True)
+    w.replace_child(parent, shape, opid)
+
+
+def _bevels_follow(w: _Work, shape: str, R=None, scale=None, pivot=None, move=None, face: tuple | None = None) -> None:
+    """The bevels on a box's own edges go with it: turned and scaled about ``pivot`` (in the box's space) and moved, or
+    pushed along with one ``face`` (its outward normal and offset, and how far it went)."""
+    at = shape
+    while (at := w.parent_of(at)[0]) is not None and f"{at}/fit" in w.r.nodes:
+        sides = [np.asarray(w.node(f"{at}/f{i}")["normal"], np.float64) for i in (0, 1)]
+        shift = np.zeros(3)  # how the edge itself goes with a pushed face: along the other one
+        for i in (0, 1):
+            if face is not None and sides[i] @ face[0] > 1.0 - 1e-9 \
+                    and abs(float(w.node(f"{at}/f{i}")["offset"]) - face[1]) < 1e-6 * max(1.0, abs(face[1])):
+                along = sides[i] - (sides[i] @ sides[1 - i]) * sides[1 - i]
+                shift = shift + face[2] * along / (along @ sides[i])
+        for k in w.node(f"{at}/fit")["children"]:
+            h = w.node(k)
+            n, o = np.asarray(h["normal"], np.float64), float(h["offset"])
+            if face is not None:
+                o += float(n @ shift)
+            else:
+                p = np.zeros(3) if pivot is None else np.asarray(pivot, np.float64)
+                was, n = n, (n if R is None else R @ n) / (1.0 if scale is None else np.asarray(scale, np.float64))
+                size = float(np.linalg.norm(n))
+                n = n / size
+                o = (o - was @ p) / size + n @ p
+                if move is not None:
+                    o += n @ np.asarray(move, np.float64)
+            w.put(k, {**h, "normal": [float(v) for v in n], "offset": float(o)})
+        if scale is not None:
+            fit = w.node(f"{at}/fit")
+            if "radius" not in fit:
+                continue
+            w.put(f"{at}/fit", {**fit, "radius": float(fit["radius"]) * float(np.min(scale))})
 
 
 def _whole_box(w: _Work, feat: F.Feature, more: list) -> bool:
@@ -948,8 +1023,10 @@ def _rip(w: _Work, feat: F.Feature) -> None:
 def _remove(w: _Work, shape: str, need_cut: bool) -> None:
     pol, _ = F.placement(w.r, shape)
     if need_cut and pol > 0:
-        raise OpError(f"{shape} adds material: Grid Fill closes a hole a cutter made (aim at the hole's wall)")
+        raise OpError("there is no hole here. Select the inside wall of a hole that a cutter made")
     parent, _ = w.parent_of(shape)
+    while parent is not None and f"{parent}/fit" in w.r.nodes:  # the bevels on its own edges go with it: alone they are walls without end
+        shape, (parent, _) = parent, w.parent_of(parent)
     w.replace_child(parent, shape, None)
 
 
@@ -1113,7 +1190,7 @@ def _run(w: _Work, op: dict, feat: F.Feature, v, more: list | None = None) -> No
 
 
 def report_of(f: FieldModel) -> list[dict] | None:
-    """The op report a Field Edit node's output carries (None for any other field)."""
+    """The op report a Edit Shape node's output carries (None for any other field)."""
     return f.cached("edit_report", lambda: None)
 
 

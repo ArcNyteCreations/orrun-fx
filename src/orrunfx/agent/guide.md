@@ -78,7 +78,7 @@ Two ways to build, and you can mix them:
 
 1. **Object tools** (quick): `new_scene`, `set_tank`, `create_object`, `set_param`, `translate_object`, `set_coupling`. These edit the matching nodes and wire new objects to their solver for you.
 2. **Node tools** (procedural): `describe_node_types`, `create_node`, `connect`, `disconnect`, `set_node_param`, `delete_node`, `describe_graph`.
-3. **Geometry tools** (attributes and groups): geometry nodes (Grid, Box, Sphere, Line, Scatter, Attribute Create/Randomize/Promote/Delete, Group Create, Blast, Transform Geometry, Join Geometry, Objects to Points, Copy to Points), read back with `describe_geometry` and `get_geometry`.
+3. **Geometry tools** (attributes and groups): geometry nodes (Grid, Mesh Cube, Mesh UV Sphere, Curve Line, Scatter, Attribute Create/Randomize/Promote/Delete, Group Create, Blast, Transform Geometry, Join Geometry, Objects to Points, Copy to Points), read back with `describe_geometry` and `get_geometry`.
 4. **Viewport tools**: `set_node_flag` (display, bypass, template), `get_node_status` (which node is broken, which change over time), `get_handles` and `move_handle` (drag a gizmo as an artist would; animated values get a keyframe).
 5. **Assets**: `create_asset` packages nodes as one reusable node with promoted parameters (saved to the asset library), `explode_asset` unpacks one to edit it, `list_assets`, `describe_asset`, `install_asset` (load a .orrunasset file), `save_asset`.
 6. **Subnets** (one graph, grouped): `create_subnet(nodes, label)` puts nodes in a network of their own, `describe_subnet(net)` shows one level as the editor does, `promote_param(net, "node.param")` shows an inner setting on the subnet, `explode_subnet` unpacks. Assets open in place with `edit_asset(node)` and close with `finish_asset_edit(net, save=True)` (the next version, for that node only). `node_help(type)` is the help card (with an example network).
@@ -187,7 +187,7 @@ or `!name` for everything else.
 `playbook.md` beside this file): six rules, the traps, and an alcove built from first curve to damage.
 
 Field nodes model solid parts with exact shapes and seams that cannot fail: `seam` is sharp, round (a fillet of
-`radius`), chamfer or smooth. Field to Mesh turns the field into closed polygons; each face's `shape` attribute
+`radius`), chamfer or smooth. Shape to Mesh turns the field into closed polygons; each face's `shape` attribute
 names the field node that made it (a bore's faces belong to the cutter). Keep the thinnest wall at least two or
 three cells across (cells = longest side / `resolution`).
 
@@ -204,8 +204,8 @@ describe_geometry(node="hull_mesh")
 
 ### Greebles, panel lines and lattice infill from fields
 
-Field Copy to Points puts a copy of a field on every point (sized by `pscale`, aligned to `N`); Field Curve
-makes a tube along lines, which Field Groove uses as the guide for panel lines; Field Lattice is an endless
+Copy to Points puts a copy of a field on every point (sized by `pscale`, aligned to `N`); Curve to Tube
+makes a tube along lines, which Groove uses as the guide for panel lines; Lattice is an endless
 infill: intersect it with a part.
 
 ```
@@ -526,7 +526,7 @@ get_scene_stats()   # weather: snow_depth, puddle_depth, wet, cloud_water_kg, up
 
 ### Real materials on parts, then simulate them
 
-Wire each part of a field model through a Field Material node (steel, oak, glass, concrete, ...). Every face
+Wire each part of a field model through a Physical Material node (steel, oak, glass, concrete, ...). Every face
 then carries `part` and `material`, and `field_to_physical` turns the parts into breakables of their real
 materials (wood splinters along its grain), joined where they touch; a thin metal part (the blade) becomes a
 metal shell that bends. A stiffer part keeps any overlap. Keep parts above the ground (z 0).
@@ -551,7 +551,7 @@ instead: `field_to_hardware(node="clasp", name="clasp_hw", attach="back")` place
 its cloth material and returns each triangle's look and a light collision copy; `field_to_hardware()` lists
 the field nodes. Give it enough `resolution` that thin parts span two cells (it warns when they don't).
 
-Damage that lasts (bullet holes, blade cuts, dents, scorch) goes on a Field Damage node wired after the part,
+Damage that lasts (bullet holes, blade cuts, dents, scorch) goes on a Damage node wired after the part,
 from a frame on, so the shot plays it back and every mesh made later shows it:
 
 ```

@@ -453,7 +453,7 @@ def inset(c: Cage, faces: list[int], thickness: float, tag: str, depth: float = 
         # the inner edges must keep their direction (a wider inset than the face turns them over)
         for i in range(m):
             if float((inner[(i + 1) % m] - inner[i]) @ (P[(i + 1) % m] - P[i])) <= 0:
-                raise CageError(f"an inset of {thickness * 1000:g} mm is wider than the face")
+                raise CageError(f"an inset of {thickness:.4g} m is wider than the face")
         base = len(out.verts)
         out.verts = np.vstack([out.verts, inner])
         ids = list(range(base, base + m))
@@ -907,7 +907,7 @@ def dissolve_verts(c: Cage, verts: list[int]) -> tuple[Cage, dict[str, str]]:
     for v in verts:
         fan = [fi for fi, f in enumerate(out.faces) if v in f]
         if len(fan) < 2:
-            raise CageError("that corner is not shared by faces that can join")
+            raise CageError("this corner can't be dissolved: its faces are not in one plane")
         # join the fan's faces edge by edge round v
         base = fan[0]
         rest = set(fan[1:])

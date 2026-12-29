@@ -30,7 +30,7 @@ from textures_shots import STILL, _log_shot, _rgb, _save, helmet  # same folder 
 
 
 def machined(e) -> str:
-    """Four parts joined, painted by part: returns the Field Paint node."""
+    """Four parts joined, painted by part: returns the Paint Surface node."""
     e.create_node("field_cylinder", "disc", {"radius": 0.055, "height": 0.012, "center": [-0.075, 0.0, 0.006]})
     e.create_node("field_box", "block", {"size": [0.09, 0.05, 0.035], "center": [0.055, 0.0, 0.0175],
                                          "corner_radius": 0.002})

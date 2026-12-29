@@ -7,12 +7,12 @@ real mechanisms but rare in 3D tools). Code: `fields/core/weld.py` (the bead's d
 
 ## Nodes
 
-- **Field Weld Bead** (inputs a, b): finds the seam where the two parts meet (near the `near` point, concave edges
+- **Weld Bead** (inputs a, b): finds the seam where the two parts meet (near the `near` point, concave edges
   only), and lays a fillet bead along it: `process` mig, tig or stick (presets below), `leg` size, `convexity`
   (-1 = the preset's share of the face width, clamped to the AWS D1.1 limit), ripple `pitch` and height
   (`ripple`, 0 = preset; crescent ripples), an end `crater`, `spatter` drops (-1 = preset, `seed`), and `join`
   (the bead unioned with both parts, or the bead alone).
-- **Field Spot Weld**: resistance spot welds at `points` on two sheets of `thickness`: nugget `diameter` (0 = 5 x t)
+- **Spot Weld**: resistance spot welds at `points` on two sheets of `thickness`: nugget `diameter` (0 = 5 x t)
   and the electrode dent `depth` (share of t).
 - **`weld_heat_tint(node, seam, width, opacity)`**: five paint fill layers beside a weld, each masked by the seam's
   named edge, reaching out a shrinking share of `width`, in the stainless steel order (hottest nearest).

@@ -6,14 +6,14 @@ down the channels lit in the Paint box (colour, roughness, metal, height, glow) 
 new one. E switches to the eraser, I picks the colour under the cursor, F sets the radius (move, click to keep),
 X turns the mirror across X on and off, S is the smudge brush, Tab goes back to Object mode. A pen's pressure scales the radius.
 
-Shift-click draws a straight line from the last stroke's end. Smudge, Soften and Clone move the paint already there
+Shift-click draws a straight line from the last stroke's end. Smudge, Blur and Clone move the paint already there
 (C, or the first click, sets what Clone copies from). Path lays a brush line through clicked points (Enter or a double
 click ends it, Backspace takes the last one back; drag a point of the active path to move it). Fill paints the face or
-region under a click. "Steady" makes the brush trail behind the cursor for smooth curves; "Copies" repeats the stroke
+region under a click. "Stabilize Stroke" makes the brush trail behind the cursor for smooth curves; "Radial" repeats the stroke
 round the object's axis.
 
 While the stroke is drawn the brush's wet paint is shown along its path over the shot; on release it is one
-``paint_stroke`` (or ``paint_erase``) command, one undo step, the same thing an agent sends, and the Field Paint
+``paint_stroke`` (or ``paint_erase``) command, one undo step, the same thing an agent sends, and the Paint Surface
 node re-cooks the tiles. The Paint box on the Stage's right edge holds the brush, the layers and folders, Add,
 detail, Export and AI texture (``app/paint_panel.py``).
 """
@@ -34,11 +34,11 @@ from .sculpt_mode import col
 PAINT_NOTE = "Paint · drag on the surface · E eraser · I pick color · F radius · X mirror · S smudge · Shift-click line · Tab: Object"
 TIP_WORDS = {"round": "Round", "square": "Square", "spatter": "Spatter", "grain": "Grain", "chalk": "Chalk"}
 CHANNEL_WORDS = {"color": "Color", "roughness": "Roughness", "metal": "Metallic", "height": "Height", "emission": "Emission"}
-TOOLS = {"paint": "Brush", "erase": "Eraser", "pick": "Pick", "smudge": "Smudge", "soften": "Soften", "clone": "Clone",
-         "path": "Path", "fill": "Fill"}
+TOOLS = {"paint": "Brush", "erase": "Eraser", "pick": "Sample Color", "smudge": "Smudge", "soften": "Blur", "clone": "Clone",
+         "path": "Curve", "fill": "Fill"}
 MOVERS = ("smudge", "soften", "clone")  # they move the paint already there
 DRAWERS = ("paint", "erase", *MOVERS)  # a drag is a stroke
-FILL_BY = {"angle": "Up to a sharp edge", "flat": "One Flat Face", "connected": "The whole piece"}
+FILL_BY = {"angle": "Up to Sharp Edges", "flat": "Coplanar Face", "connected": "Connected Surface"}
 OTHER_EDITS = ("undo", "redo", "set_node_param", "set_node_flag", "delete_node", "connect", "disconnect",
                "load_scene", "new_scene")  # fmt: skip
 SHOW_PAINT = ("solid", "lit", "rendered")  # the view modes that draw a field's paint
@@ -118,10 +118,10 @@ class PaintMode(DrawMode):
         self.source: np.ndarray | None = None  # what Clone copies from
         self.last: np.ndarray | None = None  # where the last stroke ended (Shift-click draws from there)
         self.path: list[np.ndarray] = []  # the points of a path being clicked
-        self.show, self.show_layer = "picture", ""  # what Field Paint shows (paint_show)
+        self.show, self.show_layer = "picture", ""  # what Paint Surface shows (paint_show)
         self.layer: str | None = None  # the active layer's path (None: the next stroke makes a paint layer)
         self.node: str | None = None  # the node Paint mode paints (the shown one)
-        self.host: str | None = None  # its Field Paint node, once there is one
+        self.host: str | None = None  # its Paint Surface node, once there is one
         self.items: list = []  # paint_layers' tree
         self._key: tuple | None = None  # which layer self.layer points at
         self.rows: list[dict] = []
@@ -408,7 +408,7 @@ class PaintMode(DrawMode):
             return pts
 
     def lays_down(self) -> tuple[list | None, dict]:
-        """(colour, channels) the Path and Fill tools lay down: what is lit in the box."""
+        """(colour, channels) the Curve and Fill tools lay down: what is lit in the box."""
         from ..paint.core.colors import srgb_to_acescg
 
         ch: dict = {k: round(float(getattr(self, k)), 3) for k in ("roughness", "metal", "height") if k in self.channels}

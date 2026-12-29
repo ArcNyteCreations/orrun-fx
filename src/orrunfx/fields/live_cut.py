@@ -76,13 +76,13 @@ class LiveCut:
 
     @classmethod
     def opened(cls, graph: dict, cutter: str, extent: float = 0.0) -> LiveCut:
-        """An existing cutter (a Field Outline node), live again. ``extent``: the longest side of the part it was drawn
+        """An existing cutter (a Outline node), live again. ``extent``: the longest side of the part it was drawn
         on, which tells whether its top was raised."""
         from .core import sdf
 
         n = graph["nodes"].get(cutter)
         if n is None or n["type"] != "field_outline":
-            raise FieldError(f"{cutter!r} is not a drawn cutter (a Field Outline node)")
+            raise FieldError(f"{cutter!r} is not a drawn cutter (a Outline node)")
         if n.get("anim") or n.get("expr"):
             raise FieldError(f"{cutter!r} has keyframes or expressions: change those in the Lens")
         p: dict[str, Any] = {**CT.DEFAULTS, **n["params"]}
@@ -118,7 +118,7 @@ class LiveCut:
         return 0.0 if pts is None else min(self.p["corner"], CT.corner_limit(pts, self.p["corner_style"]))
 
     def params(self) -> dict:
-        """The Field Outline node's parameters."""
+        """The Outline node's parameters."""
         from .core.gesture import _euler_xyz
 
         lift = self.low if self.mode in ("join", "make") else self.lift  # a raised top is a pocket's, not a boss's root
@@ -394,7 +394,7 @@ def last_cutter(graph: dict, node: str | None = None) -> str | None:
 
 
 def insert(g, node: str, params: dict, mode: str, depth: float, inset_width: float = 0.0015) -> dict:
-    """A new cutter after ``node``: the Field Outline and what its mode needs. Wires and the display move along."""
+    """A new cutter after ``node``: the Outline and what its mode needs. Wires and the display move along."""
     from .commands import _insert_after
 
     out: dict = {}

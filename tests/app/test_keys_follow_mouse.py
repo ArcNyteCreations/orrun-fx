@@ -152,3 +152,48 @@ def test_undo_works_from_a_number_field(app, ready):
     press(w, Qt.Key_Z, Qt.ControlModifier)
     settle(app, w)
     assert len(rows(w)) == 1, "typing under way: Ctrl+Z is the field's"
+
+
+def test_undo_reaches_the_scene_from_any_field_with_nothing_half_typed(app):
+    """A field took Ctrl+Z whatever it held: an undo right after typing a setting was lost."""
+    from PySide6.QtGui import QAction
+    from PySide6.QtWidgets import QLineEdit, QMainWindow, QVBoxLayout, QWidget
+
+    from orrunfx.app.main_window import ScrubSpinBox
+    from orrunfx.app.widgets import RealSpinBox, SceneUndo, WholeSpinBox
+
+    win, page, hits = QMainWindow(), QWidget(), []
+    f = SceneUndo(win)
+    app.installEventFilter(f)
+    try:
+        win.setCentralWidget(page)
+        undo = QAction("Undo", win)
+        undo.setShortcut("Ctrl+Z")
+        undo.triggered.connect(lambda: hits.append(1))
+        win.addAction(undo)
+        lay = QVBoxLayout(page)
+        fields = [WholeSpinBox(), RealSpinBox(), ScrubSpinBox(), QLineEdit()]
+        for x in fields:
+            lay.addWidget(x)
+        win.show()
+        app.processEvents()
+        for x in fields:
+            for typed in (False, True):
+                x.setFocus()
+                if typed:
+                    x.selectAll()
+                    QTest.keyClicks(x, "25")
+                    QTest.keyClick(x, Qt.Key.Key_Return)
+                    app.processEvents()
+                    x.setFocus()
+                hits.clear()
+                QTest.keyClick(x, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+                assert hits == [1], (type(x).__name__, typed)
+            x.selectAll()
+            QTest.keyClicks(x, "7")  # half typed: the field takes that back itself
+            hits.clear()
+            QTest.keyClick(x, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+            assert not hits, type(x).__name__
+    finally:
+        app.removeEventFilter(f)
+        win.close()

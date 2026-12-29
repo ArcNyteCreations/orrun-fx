@@ -60,6 +60,14 @@ def check_int(value: Any, what: str, lo: int, hi: int) -> int:
     return value
 
 
+def check_frames(start: Any, end: Any) -> None:
+    """A shot's first and last frame (``end`` 0: not set)."""
+    check_int(start, "the first frame", 0, 1_000_000)
+    check_int(end, "the last frame", 0, 1_000_000)
+    if end and end <= start:
+        raise ValueError(f"the last frame comes after the first, got {start} to {end}")
+
+
 def check_vec(value: Any, what: str, n: int = 3) -> tuple[float, ...]:
     if not isinstance(value, (list, tuple)) or len(value) != n or not all(is_number(v) for v in value):
         raise ValueError(f"{what} needs {n} finite numbers, got {value!r}")
@@ -110,6 +118,7 @@ def validate_scene(scene, known: set | None = None) -> None:
         P.validate("settings", k, getattr(s, k))
     check_int(s.seed, "seed", 0, MAX_SEED)
     check_choice(s.length_unit, tuple(lengths.NAMES), "length unit")
+    check_frames(s.frame_start, s.frame_end)
     check_engine_settings({f.name: getattr(s, f.name) for f in fields(s)})
     if getattr(scene, "render", None) is not None:
         from .render_commands import check_render_settings

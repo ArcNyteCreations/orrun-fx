@@ -161,7 +161,7 @@ class Preset:
 
 # Display order is the order of the preset strip.
 PRESETS: dict[str, Preset] = {
-    "fluid_tank_gate": Preset("Floating boxes", "Light, neutral and heavy boxes dropped into a tank", fluid_tank_gate),
+    "fluid_tank_gate": Preset("Floating Boxes", "Light, neutral and heavy boxes dropped into a tank", fluid_tank_gate),
     "dam_break": Preset("Dam break", "A column of water collapses along a long tank", dam_break),
     "heavy_splash": Preset("Heavy splash", "A dense block thrown into a shallow pool", heavy_splash),
     "cloth_gate": Preset("Tunic and buckles", "A tunic sewn onto a moving body, straps carrying heavy and light buckles", cloth_gate),

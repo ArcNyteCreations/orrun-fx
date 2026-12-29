@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""File > Match Photo in the real window, with real clicks: points in the photo and on the land, solve, trace by colour, lay on the land,
+"""File > Camera Match in the real window, with real clicks: points in the photo and on the land, solve, trace by colour, lay on the land,
 undo, lines, and what it says when something is missing (docs/PHOTO.md)."""
 
 import os

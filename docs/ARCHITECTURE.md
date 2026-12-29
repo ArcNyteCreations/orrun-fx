@@ -89,7 +89,7 @@ particles and strands as views made from it ([UNIFIED_FIELD.md](UNIFIED_FIELD.md
 built (`orrunfx.unified.bricks`: distance with sharp-edge cells, surface tiles, custom channels, edit layers, instances, levels of
 detail, an `orrunfx.stream/1` folder Orrastra Render reads with numpy alone), and its views are built
 (`orrunfx.unified.views`, U2: splats, quads, particles and strands made from the bricks on demand; posing and
-instances move a view after it is made; the Field Views node). The solvers don't use it yet: solvers writing back
+instances move a view after it is made; the Shape Views node). The solvers don't use it yet: solvers writing back
 (U3) and the renderer reading it (U4) come next.
 
 ## Rendering

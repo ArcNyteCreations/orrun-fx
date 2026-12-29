@@ -585,3 +585,17 @@ def test_a_valley_with_no_way_out_shows_the_lake_that_fills_it():
     assert max(across) > 1.2 * min(v for v in across if v)  # its shores go in and out, as nothing dug does
     e.undo()
     assert _water_of(G.Graph(e.scene.graph)) is None
+
+
+def test_a_wider_land_is_still_shown_whole():
+    e = Engine()
+    e.terrain_start("hills")
+    nodes = e.scene.graph["nodes"]
+    land = next(k for k, n in nodes.items() if n["type"] == "terrain_macro")
+    tile = next(k for k, n in nodes.items() if n["type"] == "terrain_to_field")
+    was = nodes[tile]["params"]["size"]
+    e.set_node_param(land, "cell", nodes[land]["params"]["cell"] * 2)
+    assert abs(e.scene.graph["nodes"][tile]["params"]["size"] - 2 * was) <= 2
+    e.set_node_param(tile, "size", 100.0)  # a tile the user chose stays
+    e.set_node_param(land, "cell", 5.0)
+    assert e.scene.graph["nodes"][tile]["params"]["size"] == 100.0

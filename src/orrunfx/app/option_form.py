@@ -10,14 +10,14 @@ from collections.abc import Callable, Iterable
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QScrollArea, QVBoxLayout, QWidget
 
-from ..core.render_options import ending
+from ..core.render_options import TITLES, ending
 from ..scene.object_props import PropDef
 from . import slider_field
 from .lens_trays import PropRow
 from .widgets import PropPanel
 
 FAR = 500  # whole numbers with a longer usual range (samples, pixels) are typed: a slider would jump over most of them
-LABEL = 156  # px: a longer name is cut and shown whole on hover
+LABEL = 150  # px: a longer name is cut and shown whole on hover
 
 
 def prop_of(key: str, option) -> PropDef:
@@ -33,10 +33,10 @@ def prop_of(key: str, option) -> PropDef:
 
 class OptionForm(QWidget):
     """``options``: {key: Option}. ``on_set(key, value)`` runs on every change; :meth:`values` holds them all. ``shut``: groups
-    that start closed."""
+    that start closed. ``inside``: {group: the group whose box it is in}."""
 
     def __init__(self, options: dict, values: dict, on_set: Callable[[str, object], None] | None = None, name: str = "optionForm",
-                 shut: Iterable[str] = ()):
+                 shut: Iterable[str] = (), inside: dict[str, str] | None = None):
         super().__init__()
         self.setObjectName(name)
         self.options, self.on_set = options, on_set
@@ -50,6 +50,7 @@ class OptionForm(QWidget):
         self.filter.setObjectName(f"{name}Filter")
         self.filter.setPlaceholderText("Filter settings")
         self.filter.setClearButtonEnabled(True)
+        self.filter.setFocusPolicy(Qt.FocusPolicy.ClickFocus)  # a button that greys out hands the keyboard on: not to here
         self.filter.textChanged.connect(self._filtered)
         lay.addWidget(self.filter)
         page = QWidget()
@@ -63,9 +64,13 @@ class OptionForm(QWidget):
         area.setWidget(page)
         lay.addWidget(area, 1)
         shut = set(shut)
-        for g in dict.fromkeys(o.group for o in options.values()):
-            self.boxes[g] = box = PropPanel(g, g not in shut)
-            self.page_lay.addWidget(box)
+        groups = dict.fromkeys(o.group for o in options.values())
+        self.inside = {g: up for g, up in (inside or {}).items() if g in groups}
+        groups = dict.fromkeys(x for g in groups for x in (self.inside.get(g, g), g))  # (a box may hold only other boxes)
+        for g in groups:
+            self.boxes[g] = PropPanel(TITLES.get(g, g) if g in self.inside else g, g not in shut, inner=g in self.inside, keep=g)
+            if g not in self.inside:
+                self.page_lay.addWidget(self.boxes[g])
         self.page_lay.addStretch(1)
         self._was_open: dict[str, bool] | None = None  # the boxes that were open before the filter
         for k, o in options.items():
@@ -74,8 +79,14 @@ class OptionForm(QWidget):
             row.setToolTip(f"{tip}\nBlender: {o.blender}" if o.blender else tip)
             self.boxes[o.group].body_layout.addWidget(row)
         wide = min(LABEL, max((r.label.sizeHint().width() for r in self.rows.values()), default=0))
-        for r in self.rows.values():  # the fields of every box line up
-            r.label.setFixedWidth(wide)
+        for g, up in sorted(self.inside.items(), key=lambda kv: list(groups).index(kv[0])):  # under the rows of the box it is in
+            self.boxes[up].body_layout.addWidget(self.boxes[g])
+        for k, r in self.rows.items():  # the fields of every box line up
+            deep = 0
+            up = options[k].group
+            while up in self.inside:
+                deep, up = deep + 1, self.inside[up]
+            r.label.setFixedWidth(wide - PropPanel.INSET * deep)
             r.label.setVisible(r.p.kind != "bool")  # a check box has the whole row for its name
         foot = QHBoxLayout()
         self.count = QLabel()
@@ -100,6 +111,13 @@ class OptionForm(QWidget):
         if self.on_set is not None:
             self.on_set(key, value)
 
+    def _around(self, group: str) -> list[str]:
+        """A box and every box it lies in."""
+        out = [group]
+        while out[-1] in self.inside:
+            out.append(self.inside[out[-1]])
+        return out
+
     def _shown(self) -> None:
         """The count of changed settings, and which rows their switch turns off."""
         for k, row in self.rows.items():
@@ -108,9 +126,9 @@ class OptionForm(QWidget):
             row.label.setEnabled(self._on(o))
             row.setVisible(self._shows(k))
         for g, box in self.boxes.items():
-            box.setVisible(any(self._shows(k) for k, o in self.options.items() if o.group == g))
+            box.setVisible(any(self._shows(k) for k, o in self.options.items() if g in self._around(o.group)))
         n = sum(self._values[k] != self.defaults[k] for k in self.options)
-        self.count.setText(f"{n} changed" if n else "All defaults")
+        self.count.setText(f"{n} setting{'s' * (n != 1)} changed" if n else "")
 
     def _on(self, o) -> bool:
         return not o.needs or o.needs not in self._values or bool(self._values[o.needs]) and self._on(self.options[o.needs])
@@ -128,7 +146,8 @@ class OptionForm(QWidget):
         for k, row in self.rows.items():
             show = self._shows(k)
             row.setVisible(show)
-            hits[self.options[k].group] |= show
+            for g in self._around(self.options[k].group):
+                hits[g] |= show
         for g, box in self.boxes.items():
             box.setVisible(hits[g])
             if text or self._was_open is not None:

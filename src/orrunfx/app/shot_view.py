@@ -13,6 +13,7 @@ import numpy as np
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor
 
+from .. import lengths
 from ..camera import optics as O
 from ..core import view_options as VO
 from .theme import TOKENS
@@ -165,7 +166,7 @@ class ShotCamera(OrbitCamera):
         kind = self.lens.get("kind", "perspective")
         out = f"{self.name}   {mm:.0f} mm" if kind == "perspective" else f"{self.name}   {kind.replace('_', ' ')}"
         if self.lens.get("fstop"):
-            out += f"  f/{self.lens['fstop']:g}  focus {self.focus():.2f} m"
+            out += f"  f/{self.lens['fstop']:g}  focus {lengths.words(self.focus())}"
         return out + f"   {self.size[0]} × {self.size[1]}"
 
 

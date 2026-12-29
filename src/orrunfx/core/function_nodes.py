@@ -248,7 +248,7 @@ def _put(ctx, inputs, p):
 
 @node("bundle_take", "Separate Bundle", "value", "attribute", inputs=[Socket("bundle", "bundle")],
       outputs=[*(Socket(k if k != "bundle" else "inner", k) for k in HOLDS), Socket("exists", "value"), Socket("bundle", "bundle")],
-      params={"name": _PATH, "remove": ParamSpec("Take Out", toggle=True, help="The bundle goes on without it")}, defaults={"name": "item", "remove": False}, summary="Takes {name}")  # fmt: skip
+      params={"name": _PATH, "remove": ParamSpec("Remove", toggle=True, help="The bundle goes on without it")}, defaults={"name": "item", "remove": False}, summary="Takes {name}")  # fmt: skip
 def _take(ctx, inputs, p):
     """Gets a thing out of a bundle by its name. It comes out at the socket of its kind; the others stay empty."""
     path, b = steps(p["name"]), inputs["bundle"]

@@ -84,17 +84,17 @@ def _through_thin(s: dict, base: Value, ior: Value, share: Value) -> Value:
     "colour": colour("Base Color"), "metallic": _unit("Metallic"), "roughness": _unit("Roughness", 0.5), "ior": _ior(),
     "opacity": _unit("Alpha", 1.0), "normal": _normal(),
     "diffuse_roughness": _unit("Diffuse Roughness", help="Chalk and clay: flatter shading"),
-    "subsurface": _unit("Subsurface", help="How much light goes under the surface and out again"),
+    "subsurface": _unit("Subsurface Weight", help="How much light goes under the surface and out again"),
     "subsurface_radius": colour("Subsurface Radius", (1.0, 0.2, 0.1), help="How far red, green and blue light go, times the scale"),
     "subsurface_scale": num("Subsurface Scale", 0.05, 0.0, soft=(0.0, 0.2), unit="m"),
-    "specular": _unit("Specular", 0.5), "specular_tint": colour("Specular Tint", (1.0, 1.0, 1.0)),
-    "anisotropy": _unit("Anisotropy", help="Brushed metal: the highlight stretches across the grain"), "tangent": free("vector"),
-    "transmission": _unit("Transmission", help="1 is glass"),
-    "coat": _unit("Coat"), "coat_roughness": _unit("Coat Roughness", 0.03), "coat_ior": _ior(name="Coat IOR"), "coat_tint": colour("Coat Tint", (1.0, 1.0, 1.0)),
-    "sheen": _unit("Sheen", help="Dust and velvet"), "sheen_roughness": _unit("Sheen Roughness", 0.5), "sheen_tint": colour("Sheen Tint", (1.0, 1.0, 1.0)),
+    "specular": _unit("Specular IOR Level", 0.5), "specular_tint": colour("Specular Tint", (1.0, 1.0, 1.0)),
+    "anisotropy": _unit("Anisotropic", help="Brushed metal: the highlight stretches across the grain"), "tangent": free("vector"),
+    "transmission": _unit("Transmission Weight", help="1 is glass"),
+    "coat": _unit("Coat Weight"), "coat_roughness": _unit("Coat Roughness", 0.03), "coat_ior": _ior(name="Coat IOR"), "coat_tint": colour("Coat Tint", (1.0, 1.0, 1.0)),
+    "sheen": _unit("Sheen Weight", help="Dust and velvet"), "sheen_roughness": _unit("Sheen Roughness", 0.5), "sheen_tint": colour("Sheen Tint", (1.0, 1.0, 1.0)),
     "glow_colour": colour("Emission Color", (1.0, 1.0, 1.0)), "glow": num("Emission Strength", 0.0, 0.0, soft=(0.0, 10.0)),
-    "film_thickness": num("Film Thickness", 0.0, 0.0, 1e5, (0.0, 1000.0), 1.0, 1, "nm", help="A thin film on it, as on a soap bubble"),
-    "film_ior": num("Film IOR", 1.33, 1.0, 1000.0, (1.0, 2.5))},
+    "film_thickness": num("Thin Film Thickness", 0.0, 0.0, 1e5, (0.0, 1000.0), 1.0, 1, "nm", help="A thin film on it, as on a soap bubble"),
+    "film_ior": num("Thin Film IOR", 1.33, 1.0, 1000.0, (1.0, 2.5))},
     {"thin": (ParamSpec("Thin Wall", toggle=True, help="A pane or a bubble: light goes straight through it"), False)}, summary="{colour}, roughness {roughness}")  # fmt: skip
 def _surface(I, S, p, ctx):
     """One surface that can be matt, metal, glass, skin, lacquer or cloth. Every setting takes a wire."""
@@ -414,7 +414,7 @@ def _bevel(S, p, ctx):
     return n, O.clamp(1.0 - f("dot", n, S["normal"])) * 4.0
 
 
-@value_node("look_ray", "Raycast Shader", {"from": place(), "direction": free("vector", N), "length": num("Length", 1.0, 0.0, soft=(0.0, 10.0), unit="m")},
+@value_node("look_ray", "Raycast in Material", {"from": place(), "direction": free("vector", N), "length": num("Length", 1.0, 0.0, soft=(0.0, 10.0), unit="m")},
             outs=("hit", "distance", "position", "normal"), category="material", summary="Up to {length}")  # fmt: skip
 def _ray(S, p, ctx):
     """Sends a ray from the surface and says what it meets: whether, how far, where, and which way that faces."""
@@ -460,7 +460,7 @@ def _falloff(S, p, ctx):
     return k, k * d, k * d * d
 
 
-@value_node("look_gas", "Gas Info", outs=("colour", "density", "flame", "temperature"), category="material", summary="Smoke, flame, heat")
+@value_node("look_gas", "Volume Info", outs=("colour", "density", "flame", "temperature"), category="material", summary="Smoke, flame, heat")
 def _gas(S, p, ctx):
     """What gas holds at each place: its colour, smoke, flame and heat. For Filling on a Material Output."""
     return V.attr("Cd", 3, "colour", 1.0), V.attr("density", 1), V.attr("flame", 1), V.attr("temperature", 1, "", 293.15)

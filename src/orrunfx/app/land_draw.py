@@ -23,6 +23,7 @@ from ..core.plant_commands import SCATTERS, last_of, map_picture, marks_of
 from .draw_modes import DrawMode, _Box, _fit
 from .sculpt_mode import col
 from .stage import dialogs as DLG
+from .widgets import RealSpinBox
 
 TOOLS = (("move", "Move", "Move points and spots; pick one to change its own width and strength"), ("brush", "Brush", "Paint by hand"),
          ("line", "Line", "Click point after point; double-click or Enter ends the line"), ("spot", "Spot", "Press in the middle and drag out its size"),
@@ -816,7 +817,7 @@ class LandBar(QWidget):
         self.boxes: dict[str, QDoubleSpinBox] = {}
         for key, word, tip, hi, step, dec in (("size", "Size", "Radius of the brush and of spots, width of a line, meters", 1e5, 1.0, 1),
                                               ("strength", "Strength", "What it adds where it is strongest", 1000.0, 0.05, 2), ("soft", "Soft", "0 a hard edge, 1 fades from the middle", 1.0, 0.05, 2)):  # fmt: skip
-            s = QDoubleSpinBox()
+            s = RealSpinBox()
             s.setRange(0.01 if key == "size" else 0.0, hi)
             s.setSingleStep(step)
             s.setDecimals(dec)
@@ -860,7 +861,7 @@ class LandBar(QWidget):
 
     def sync(self) -> None:
         T = targets(self.pen.graph_of())
-        want = [(None, "Don't draw")] + [(n, name if k in ("map", "land") else f"{name} ({'scattered' if k == 'things' else k})") for n, name, k in T]
+        want = [(None, "None")] + [(n, name if k in ("map", "land") else f"{name} ({'scattered' if k == 'things' else k})") for n, name, k in T]
         have = [(self.target_box.itemData(i), self.target_box.itemText(i)) for i in range(self.target_box.count())]
         with QSignalBlocker(self.target_box):
             if want != have:

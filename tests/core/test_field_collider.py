@@ -33,7 +33,7 @@ def exact(f: FieldModel, p: np.ndarray) -> np.ndarray:
 
 # -- liquid -------------------------------------------------------------------------------------------------
 def dimpled_slab(e: Engine) -> str:
-    """A slab with 200 ball cutters pressed into its top (two Field Arrays: 20 x 10)."""
+    """A slab with 200 ball cutters pressed into its top (two Arrays: 20 x 10)."""
     e.set_tank([0, 0, 0], [0.6, 0.6, 0.6])
     e.create_node("field_box", "slab", {"size": [0.44, 0.44, 0.06], "center": [0.3, 0.3, 0.1]})
     e.create_node("field_sphere", "ball", {"radius": 0.009, "center": [0.1, 0.1, 0.13]})

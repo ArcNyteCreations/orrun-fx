@@ -6,17 +6,17 @@ Built in the modeling build (docs/plans/modeling-build.md, part F). Code: `src/o
 
 ## UVs
 
-Field Quad Remesh unwraps its quads (F6): seams on sharp edges and shape boundaries, plus **your seams** (`seams`,
+Quad Remesh unwraps its quads (F6): seams on sharp edges and shape boundaries, plus **your seams** (`seams`,
 lines on the surface; `uv_seam_add`, `uv_seams_clear`). `field_export(..., seams=...)` takes them too.
 **`uv_report(node)`** checks a layout: `uv_stretch_ok` (share of the area within the stretch limit), `uv_charts`,
 `fill` (share of the unit square covered) and `overlap` (share of covered texels two charts both cover; must be 0).
 
-In the app, Retopo mode's **UV Layout** button (or U) shows the Field Quad Remesh's charts in the unit square with
+In the app, Retopo mode's **UV Layout** button (or U) shows the Quad Remesh's charts in the unit square with
 the report in words.
 
 ## Retopo mode
 
-On the mode row. With a field shown, Retopo mode adds a **Field Retopo** node on it (the field stays shown; the cage
+On the mode row. With a field shown, Retopo mode adds a **Retopo** node on it (the field stays shown; the cage
 is drawn over it) and you draw quads on the surface:
 
 | Input | Does |

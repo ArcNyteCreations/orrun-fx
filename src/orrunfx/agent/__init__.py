@@ -39,7 +39,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
                "look_inside_asset", "edit_asset", "finish_asset_edit"),
     "library": ("library_search", "library_info", "library_place", "library_save", "library_edit", "library_remove",
                 "library_restore", "library_export", "library_import", "library_folders", "library_uses", "library_fetch"),
-    "subnets": ("create_subnet", "explode_subnet", "set_subnet", "move_to_subnet", "promote_param", "set_promoted",
+    "subnets": ("create_subnet", "set_subnet_output", "explode_subnet", "set_subnet", "move_to_subnet", "promote_param", "set_promoted",
                 "unpromote_param", "describe_subnet", "node_help", "add_node_example"),
     "zones": ("create_zone", "describe_zone", "bake_node", "clear_node_bake"),
     "geometry": ("describe_geometry", "get_geometry"),
@@ -141,7 +141,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     # whole objects: add, name, place, copy, key; several at once; attach to another object or a hand; groups (docs/ATTACH.md)
     "objects": ("list_objects", "add_shape", "add_empty", "rename_object", "show_object", "show_objects", "object_look", "object_collides",
                 "activate_object", "object_place", "place_object", "transform_object", "transform_objects", "duplicate_object",
-                "duplicate_objects", "remove_object", "remove_objects", "key_object", "key_objects", "clear_transforms", "apply_transforms", "set_origins", "snap_objects", "find_objects", "attach_object",
+                "duplicate_objects", "remove_object", "remove_objects", "key_object", "key_objects", "clear_transforms", "apply_transforms", "set_origins", "snap_objects", "object_modifiers", "add_modifier", "move_modifier", "duplicate_modifier", "turn_modifier", "remove_modifier", "find_objects", "attach_object",
                 "detach_object", "object_attachment", "character_joints", "group_objects", "ungroup_objects", "set_group", "remove_group",
                 "list_groups", "combine_objects", "join_objects", "joint_objects",
                 # aim at, travel along, trail behind (docs/CONSTRAINTS.md)

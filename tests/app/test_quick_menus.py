@@ -148,7 +148,7 @@ def test_menus_show_the_key_while_they_are_open(app, w):
 
 def test_the_add_menu_fits_a_small_screen(app, w):
     rows = [a for a in w.add_menu.actions() if not a.isSeparator()]
-    assert len(rows) <= 22 and rows[0].text() == "Shape"
+    assert len(rows) <= 23 and rows[0].text() == "Shape"
 
 
 def test_clear_keys_put_a_shape_back(app, w):

@@ -86,7 +86,9 @@ def test_two_ls_hold_everything_at_every_size(app, size):
         shown = [b for b in st.tab_buttons.values() if b.isVisible()]
         assert [b.text() for b in shown] == list(GROUPS) if size[0] >= 1920 else len(shown) >= 5
         assert st.more_tabs.isVisible() == (len(shown) < len(GROUPS)), "what does not fit is one click away in More"
-        for b in (st.menu_btn, *shown, st.undo_btn, st.redo_btn, st.search_btn):
+        words = [b for b in st.bar_menus.values() if b.isVisible()]  # File, Edit...: all of them or none, never in the way of a tab
+        assert words == (list(st.bar_menus.values()) if size[0] >= 1920 else words[:len(st.bar_menus)]) and (not words or len(shown) == len(GROUPS))
+        for b in (st.menu_btn, *words, *shown, st.undo_btn, st.redo_btn, st.search_btn):
             assert b.parent() is ml.arm and ml.arm.rect().contains(b.geometry()) and _whole(b), b.name()
         for b in st.tool_buttons.values():  # tools: icons only, named by the tooltip
             assert b.isVisible() and ml.leg.rect().contains(b.geometry())
@@ -188,7 +190,7 @@ def test_every_control_type_shows_focus(wide):
         assert found, f"{w.accessibleName()} shows no amber focus ring"
 
 
-WORDS_PX = 163  # "Light: Default studio" in the Stage's DejaVu Sans fallback
+WORDS_PX = 163  # "Light: Default Studio" in the Stage's DejaVu Sans fallback
 
 
 def _widen(monkeypatch, percent: int) -> None:
@@ -196,7 +198,7 @@ def _widen(monkeypatch, percent: int) -> None:
     from orrunfx.app.stage.components import ui_font
 
     T.use_theme("stage")
-    natural = QFontMetrics(ui_font()).horizontalAdvance("Light: Default studio")
+    natural = QFontMetrics(ui_font()).horizontalAdvance("Light: Default Studio")
     stretch = max(1, round(WORDS_PX * percent / natural))
     set_px = QFont.setPixelSize
 

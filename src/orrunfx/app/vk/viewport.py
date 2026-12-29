@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import math
 import time
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -123,6 +124,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._veil = 0.0
         self._overlay_tex = None
         self.film_look = {"msaa": 4, "shadow_size": 2048}
+        self._warmed = False
 
     # -- the data API (same as the other viewports) ----------------------------------------------------------------
     def set_scene(self, scene) -> None:
@@ -181,6 +183,33 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._overlay_tex = None
         self._text = None
         self._fx_tmp = self._camera_fx_pass = self._mask = None
+
+    def warm_shapes(self) -> bool:
+        """Draw a cube that is selected into a small picture nobody sees, so the programs a first shape needs are made while
+        the app opens: each takes seconds on a slow PC, and the window took no clicks meanwhile (bots 12-27). False: a shape
+        is already there, or this view draws no fields."""
+        if self._warmed or self.overlay_field is not None or self.shading == "rendered" or self._raster is None:
+            return False
+        self._warmed = True
+        from ...fields.model import FieldModel
+        from ..field_store import live_field
+
+        name = "a first shape"
+        live = live_field(name, FieldModel({"box": {"kind": "box", "size": [1.0, 1.0, 1.0], "round": 0.0}}, "box"), False)
+        kept = self._targets, self._mask, self.outlined, self.outlined_each, self._frame_scale
+        self._targets = self._mask = None
+        self.overlay_field, self.outlined, self.outlined_each = live, frozenset((name,)), (frozenset((name,)),)
+        try:
+            enc = self.device.create_command_encoder()
+            self.encode_frame(enc, 96, 64)
+            self.device.submit_command_buffer(enc.finish())
+            self.device.wait()
+        finally:
+            self.overlay_field = None
+            self._targets, self._mask, self.outlined, self.outlined_each, self._frame_scale = kept
+            self.raster.frame_done()
+            self.update()
+        return True
 
     # -- the frame -----------------------------------------------------------------------------------------------
     @property
@@ -403,13 +432,12 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         return vp, eye
 
     def _paint_meshes(self, vp, eye, light):
-        if self.show_bodies:
-            self._draw_boxes()
-            self._draw_pieces()
-            self._draw_joints()
-            self._draw_rebar()
-            self._draw_sheets()
-            self._draw_seas()
+        self._draw_boxes()
+        self._draw_pieces()
+        self._draw_joints()
+        self._draw_rebar()
+        self._draw_sheets()
+        self._draw_seas()
         self._draw_characters()
         self._draw_cloth()
         self._draw_shader_check()
@@ -422,8 +450,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._draw_mpm(view, light)
             self._draw_gas(view, light)
         self._draw_sand_grains(view, light)  # (part of the material's look, not its particles)
-        if self.show_bodies:
-            self._draw_debris(view, light)
+        self._draw_debris(view, light)
 
     def _set_veil(self, veil: float, flat: bool) -> None:
         self._veil, self._veil_flat = veil, flat
@@ -498,7 +525,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         drawn before the smoke: _paint_grid)."""
         if self.show_tank:
             self._draw_tank()
-        if self.show_bodies:
+        if self.show_outline:
             self._draw_selection()
         self._draw_ghosts()
         self._draw_overlay_lines()
@@ -542,8 +569,9 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     def _draw_cameras(self) -> None:
         """The scene's cameras as wires, their focus and the path of the one in use (app/shot_view.py)."""
         self._draw_pictures("front")
-        for pts, tone, alpha in self.camera_lines():
-            self._lines(pts, (*_rgb(tone), alpha))
+        with self._in_the_clear():
+            for pts, tone, alpha in self.camera_lines():
+                self._lines(pts, (*_rgb(tone), alpha))
         self._draw_marks()
 
     def _draw_marks(self) -> None:
@@ -916,7 +944,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 R.field(live, places=self._places, base=display, pixel=texel, mode=4,
                         grid_step=step, state=st, ortho_dir=self._shadow_dir)
             else:
-                R.field(live, places=self._places, base=display, pixel=pixel, mode=3, grid_step=step, state=State(normals=False), look=look)
+                R.field(live, places=self._places, base=display, pixel=pixel, mode=3, grid_step=step, state=State(normals=False), look=look,
+                        own=(m["rough"], m["metallic"]) if (m := self._film_look(live.node) if kind == "geo" else {}) else None)
             return
         if mode == "xray":
             if self._edges_only:
@@ -1079,7 +1108,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             if not tag:
                 self._drop_cached("overlay_faces")
             return
-        nrm = O.shading_normals(m)
+        pts, nrm, tris = O.shaded(m)
         display = self.object_rgb(m.label, _rgb("geo.display"))
         st = self._mesh_state
         if not st.blend and not st.wire and self._film is None and not m.fine:
@@ -1089,13 +1118,13 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         count = int(np.asarray(m.tris).size)
         runs = m.material_runs if sum(r[1] for r in m.material_runs) * 3 == count else []
         inside = m.inside if m.inside is not None and len(m.inside) == len(m.points) else None
-        keep = ("overlay_faces" + tag, (m.points, m.tris, nrm))
+        keep = ("overlay_faces" + tag, (pts, tris, nrm))
         if inside is not None and not self._veil_flat:
             keep = ("overlay_faces_in" + tag, (m.points, m.tris, nrm, inside))
         else:
             inside = None
         for first, n, rgb in runs or [(0, count // 3, None)]:
-            self._mesh(m.points, nrm, m.tris, base=self._colour(rgb or display, "geo", m.label), state=st, first=3 * first,
+            self._mesh(pts, nrm, tris, base=self._colour(rgb or display, "geo", m.label), state=st, first=3 * first,
                        count=3 * n, inside=inside, keep=keep, fine=m.fine)
 
     def _draw_light_sheets(self, hits=None) -> None:
@@ -1232,10 +1261,31 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     self._thick(edges, (r, g, b, alpha), 3.0, depth=depth)
                     self._thick(rungs, (rr, rg, rb, alpha * 0.85), 1.5, depth=depth)
 
+    @contextmanager
+    def _in_the_clear(self):
+        """What is drawn meanwhile stays off the bars, the sidebar and the view's header, whose words lie bare on the shot."""
+        x0, y0, w, h = self.raster._viewport
+        vx, vy, vw, vh = self.view_rect()
+        r = self.clear_rect()
+        if self.under_header is not None:
+            r.setTop(min(r.bottom(), max(r.top(), self.under_header())))
+        k = w / max(vw, 1)
+        left, top = int(max(x0, round(x0 + (r.left() - vx) * k))), int(max(y0, round(y0 + (r.top() - vy) * k)))
+        right, low = int(min(x0 + w, round(x0 + (r.right() - vx) * k))), int(min(y0 + h, round(y0 + (r.bottom() - vy) * k)))
+        self.raster.clip = (left, top, max(left, right), max(top, low))
+        try:
+            yield
+        finally:
+            self.raster.clip = None
+
     def _draw_handles(self):
         if self.plain:
             return
         self.follow_handles()
+        with self._in_the_clear():
+            self._draw_gizmos()
+
+    def _draw_gizmos(self):
         k, sets = self._frame_scale, []
         for g in self.handles:
             if g.node in self.unseen:
@@ -1276,10 +1326,9 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             for alone in self.outlined_each:
                 self._alone = alone | {n for n, of in worn.items() if of in alone}  # the line goes round clothes and armor too
                 before = R.draws
-                if self.show_bodies:
-                    self._draw_boxes()
-                    self._draw_pieces()
-                    self._draw_sheets()
+                self._draw_boxes()
+                self._draw_pieces()
+                self._draw_sheets()
                 self._draw_characters()
                 self._draw_cloth()
                 self._draw_mpm_surfaces()
@@ -1419,7 +1468,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         R.set_camera(view, proj, eye, LIGHT)
         self._vp, self._view_px = R.view_proj, (width, height)
         self._pictures_in_rendered(enc, x0, width, height)
-        if self.show_bodies:
+        if self.show_outline:
             self._draw_selection()
         hits = self._rendered.moving_hits()
         if hits is not None:  # (the still picture has the windows, with their glow)
@@ -1475,11 +1524,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._film = (prog, state, plastic, 0.0)
         self._shadow_dir, self._shadow_pixel = shadow_dir, shadow_pixel
         try:
-            if self.show_bodies:
-                self._draw_boxes()
-                self._draw_pieces()
-                self._draw_sheets()
-                self._draw_seas()
+            self._draw_boxes()
+            self._draw_pieces()
+            self._draw_sheets()
+            self._draw_seas()
             self._film = (prog, state, look.material("clay").roughness if look is not None else 0.5, 0.0)
             self._draw_characters()
             self._draw_cloth()
@@ -1521,7 +1569,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         if tank is not None and self.show_tank:
             lo, hi = np.array(tank.lo, float), np.array(tank.hi, float)
             self._lines(CUBE_EDGES * ((hi - lo) / 2) + (lo + hi) / 2, (0.85, 0.9, 0.95, 0.28))
-        if self.show_bodies:
+        if self.show_outline:
             self._draw_selection()
         self._draw_overlay_lines()
         self._draw_seam_lines()
@@ -1739,6 +1787,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         if e.key() == Qt.Key.Key_Escape and self.cancel_rendered():
             return
         if self.groom_key(e) or self.cloth_key(e):
+            return
+        if self.other_editors_key(e):
             return
         if self.on_view_key is not None and self.on_view_key(e):
             return

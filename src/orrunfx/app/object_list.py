@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from PySide6.QtCore import QMimeData, QPoint, Qt
+from PySide6.QtCore import QEvent, QItemSelectionModel, QMimeData, QPoint, Qt
 from PySide6.QtGui import QColor, QDrag, QPainter, QPen
 from PySide6.QtWidgets import QAbstractItemView, QTreeWidget, QTreeWidgetItem
 
@@ -42,6 +42,13 @@ class ObjectList(QTreeWidget):
         self.setAcceptDrops(True)
         self.setDropIndicatorShown(False)  # a drop goes in a group, never between two rows
         self.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
+
+    def selectionCommand(self, index, event=None):  # noqa: N802 - Qt's name
+        """A click on an eye or a camera only switches it: what is selected, and its settings, stay."""
+        if index.isValid() and index.column() in (1, 2) and event is not None and event.type() in (
+                QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease, QEvent.Type.MouseMove):  # fmt: skip
+            return QItemSelectionModel.SelectionFlag.NoUpdate
+        return super().selectionCommand(index, event)
 
     # -- what is dragged -----------------------------------------------------------------------------------------
     def home(self, it: QTreeWidgetItem | None) -> str:

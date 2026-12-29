@@ -42,6 +42,9 @@ def _skin_store(sid: str):
     return STORES.get(sid)
 
 
+NINE = np.stack(np.meshgrid(np.linspace(-1.0, 1.0, 9), np.linspace(-1.0, 1.0, 9), indexing="ij")).reshape(2, -1)  # a small net round a point
+
+
 class FieldModel:
     """An immutable field: recipe nodes (``{name: node dict}``) and the root's name."""
 
@@ -86,7 +89,7 @@ class FieldModel:
 
     def shape_names(self) -> list[str]:
         """What a mesh face shows as ``shape``: the graph node that made it (``hull``), ``bounds`` for a face cut
-        by Field to Mesh's box."""
+        by Shape to Mesh's box."""
         return [("bounds" if k.endswith(":bounds") else k.split(":")[0]) for k in self.shapes()]
 
     # -- physical parts (F3) ------------------------------------------------------------------------
@@ -143,7 +146,7 @@ class FieldModel:
         return self.recipe().gradient(np.asarray(p, np.float64).reshape(-1, 3))
 
     def marks(self, p: np.ndarray) -> np.ndarray | None:
-        """Scorch and soot strength (0 to 1) of Field Damage marks at each point, or None if it has none."""
+        """Scorch and soot strength (0 to 1) of Damage marks at each point, or None if it has none."""
         if not any(n["kind"] == "damage" and n.get("marks") for n in self._nodes.values()):
             return None
         return self.recipe().marks(np.asarray(p, np.float64).reshape(-1, 3))
@@ -151,6 +154,45 @@ class FieldModel:
     def bounds(self) -> tuple[np.ndarray, np.ndarray]:
         lo, hi = self.recipe().bounds()
         return np.asarray(lo, np.float64), np.asarray(hi, np.float64)
+
+    def size_box(self, grid: int = 33) -> tuple[np.ndarray, np.ndarray]:
+        """:meth:`bounds` drawn in until they touch the shape, for the sizes a person reads: each side steps in by the least distance
+        it still has, looked for on a ``grid`` x ``grid`` net of points and then closer round the nearest."""
+        def draw_in() -> tuple[np.ndarray, np.ndarray]:
+            box = list(self.bounds())
+            size = box[1] - box[0]
+            if not np.all(np.isfinite(size)) or not np.all(size > 0):
+                return box[0], box[1]
+            for _ in range(12):
+                nets = []
+                for axis in range(3):
+                    u, v = (k for k in range(3) if k != axis)
+                    net = np.stack(np.meshgrid(*(np.linspace(box[0][k], box[1][k], grid) for k in (u, v)), indexing="ij"), -1).reshape(-1, 2)
+                    for side in (0, 1):
+                        p = np.empty((len(net), 3))
+                        p[:, axis], p[:, u], p[:, v] = box[side][axis], net[:, 0], net[:, 1]
+                        nets.append(p)
+                d = self.distance(np.concatenate(nets)).reshape(6, -1)
+                near, gaps = np.stack([net[i] for net, i in zip(nets, d.argmin(1), strict=True)]), d.min(1)
+                step = (box[1] - box[0]) / (grid - 1)
+                for _zoom in range(6):  # a corner between the net's points: closer looks round the nearest one
+                    spots = []
+                    for i, at in enumerate(near):
+                        u, v = (k for k in range(3) if k != i // 2)
+                        p = np.tile(at, (81, 1))
+                        p[:, u] += step[u] * NINE[0]
+                        p[:, v] += step[v] * NINE[1]
+                        spots.append(np.clip(p, box[0], box[1]))
+                    d = self.distance(np.concatenate(spots)).reshape(6, -1)
+                    near, gaps = np.stack([s[i] for s, i in zip(spots, d.argmin(1), strict=True)]), np.minimum(gaps, d.min(1))
+                    step = step / 4.0
+                gaps = np.where(gaps > 1e-7, gaps, 0.0)
+                box = [box[0] + gaps[0::2], box[1] - gaps[1::2]]
+                if gaps.max() < 1e-5 * size.max():
+                    break
+            return box[0], box[1]
+
+        return self.cached("size_box", draw_in)
 
     def lipschitz(self) -> float:
         return float(self.recipe().lipschitz())

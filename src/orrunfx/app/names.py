@@ -142,7 +142,7 @@ DOPE: dict[str, Any] = {  # the Dope Sheet (scene_dope.py)
 
 FEATHERS = {  # Add > Feathers
     "menu": "Feathers",
-    "cover": "Cover Active Shape",
+    "cover": "Feathers on Selected",
     "cover_entry": "Add feathers to the picked shape",
     "cover_tip": "Cover the picked shape with feathers that lie on each other and never cut through",
     "wing": "Wing",
@@ -177,7 +177,7 @@ GROOM = {  # the Groom verb: the shelf's Groom tab (brushes), the Groom tool's n
 
 EXPORT = {  # File > Export (app/export.py)
     "menu": "Export",
-    "scene": "Shot (USD, Alembic, glTF, FBX)…",
+    "scene": "Scene (USD, Alembic, glTF, FBX)…",
     "scene_tip": "The shot over the play range for another tool: baked frames, the displayed node, characters, "
                  "materials and the render camera with its movement. glTF and FBX get characters on a moving skeleton",
     "cache": "Cache (USD)…",
@@ -195,7 +195,7 @@ EXPORT = {  # File > Export (app/export.py)
                    "scene here is not stepped",
     "hair": "Hair (USD)…",
     "hair_tip": "The selected hair node's fibres as USD curves for Orrastra Render; a simulated groom writes the play range",
-    "textured": "Textured Mesh (glTF, USD, MaterialX)…",
+    "textured": "Selected Object, Textured (glTF, USD, MaterialX)…",
     "textured_tip": "The displayed field as clean quads with UVs and its surface textures baked to maps (color, "
                     "roughness/metal, normal, emission, opacity, coat, height): one glTF, a USD file and an OpenPBR "
                     "MaterialX file side by side, for Blender, Unreal, Unity or any renderer",

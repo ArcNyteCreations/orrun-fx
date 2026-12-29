@@ -6,9 +6,9 @@ materials (metal, concrete; Daviet, SIGGRAPH 2026) is the next phase.
 
 ## Using it
 
-- **Add > Sand, Powder snow, Packed snow and Mud** drops a body of that material; the first one adds an **MPM Domain** round the tank
+- **Add > Sand, Powder snow, Packed snow and Mud** drops a body of that material; the first one adds an **MPM Container** round the tank
   (or a 2 x 2 x 1.5 m box on the ground).
-- Nodes: **MPM Domain** (where the grid starts, cell size, ground, friction, kill height, block budget), **MPM Body** (material; a box, ball, cylinder or field model, turned any way; start
+- Nodes: **MPM Container** (where the grid starts, cell size, ground, friction, kill height, block budget), **MPM Source** (material; a box, ball, cylinder or field model, turned any way; start
   velocity, material overrides; 0 keeps the preset), wired into an **MPM Solver**. One domain per solver.
 - A body gets 2 x 2 x 2 particles a cell. The cell size sets detail and cost: 4 cm previews quickly, 1-2 cm for
   a shot.
@@ -16,7 +16,7 @@ materials (metal, concrete; Daviet, SIGGRAPH 2026) is the next phase.
 
 ## Pouring
 
-**Add > Sand, Snow and Mud > Sand Pour, Snow Pour, Mud Pour**, or set any MPM Body's **Flow** to inflow. The material comes
+**Add > Sand, Snow and Mud > Sand Pour, Snow Pour, Mud Pour**, or set any MPM Source's **Flow** to inflow. The material comes
 steadily out of the shape, which can be a field model: select its node and use
 **Simulate > Sand, Snow or Mud from Field** (`pour_from_model`), or set Shape to model. The settings have the names Water's taps have
 ([LIQUID.md](LIQUID.md)):

@@ -35,7 +35,7 @@ MAX_ATLAS = 16384  # udim x size
 
 
 def whole_picture(graph: dict) -> dict:
-    """``graph`` with no Field Paint showing one layer or a mask alone (paint_show is for looking)."""
+    """``graph`` with no Paint Surface showing one layer or a mask alone (paint_show is for looking)."""
     solo = {k: {**n, "params": {**n["params"], "show": "picture"}} for k, n in graph["nodes"].items()
             if n["type"] == "field_paint" and n["params"].get("show", "picture") != "picture"}
     return {**graph, "nodes": {**graph["nodes"], **solo}} if solo else graph

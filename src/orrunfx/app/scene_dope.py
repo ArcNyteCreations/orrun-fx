@@ -39,6 +39,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QMenu, QToolButton
 from ..anim import keys as _K
 from ..character.anim_tools import REST
 from ..character.rig_settings import limb_word
+from .curve_editor import CHANNEL_NAMES
 from .names import DOPE as NAMES
 from .rig_controls import nice, token_for
 from .stage.paint import colour
@@ -49,7 +50,7 @@ ROW_H = 18
 RULER_H = 20  # the sheet's own frame ruler: numbers, ticks and named markers
 LABEL_W = 150  # px of row names at the left (the keys area starts after it)
 MAX_ROWS = 10
-INTERPS = ("smooth", "linear", "ease", "constant")
+INTERPS = ("constant", "linear", "bezier", "smooth", "ease")
 AXIS_TOKENS = {"x": "dope.axis.x", "y": "dope.axis.y", "z": "dope.axis.z"}  # Blender's axis colours, softer
 INDENT = {"node": 4, "group": 14, "joint": 24, "chan": 34, "physics": 14, "summary": 4}
 MUSCLE = "muscle:"
@@ -252,7 +253,7 @@ class DopeModel:
             if rest:
                 return rest.replace("_", " ").replace(".", ", ").capitalize() if head != "face" else rest
             return NAMES["parts"].get(what.rpartition(".")[2], what)
-        return what.removeprefix(JOINT)
+        return CHANNEL_NAMES.get(what, what.removeprefix(JOINT))
 
     def rows(self) -> list[Row]:
         key = ("rows", self.only, self.search, frozenset(self.open))
@@ -482,6 +483,7 @@ class DopeModel:
         self.selected = {(n, ch, to(f)) for (n, ch, f) in self.selected if (n, ch) in edits}
 
 
+# an object's channels by Blender's names
 class SceneDopeSheet(QWidget):
     """The rows and keys. ``ruler`` is the TimelineWidget: its span, playhead, scene range and markers (the keys area
     maps the same frames, right of the names). ``on_keys(edits)`` sends {(node, chan): keys}; ``on_seek(frame)``."""
@@ -1023,7 +1025,7 @@ class SceneDopeSheet(QWidget):
         if e.type() == QEvent.Type.ShortcutOverride and self._following and self._types(e):
             e.accept()
             return True
-        if e.type() == QEvent.Type.ShortcutOverride and self.model.selected and not e.modifiers() and (
+        if e.type() == QEvent.Type.ShortcutOverride and not e.modifiers() and (  # (with none selected they do nothing here)
                 e.key() in (*DELETE_KEYS, Qt.Key.Key_G, Qt.Key.Key_S)
                 or self._following and e.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Return, Qt.Key.Key_Enter)):
             e.accept()
@@ -1048,6 +1050,10 @@ class SceneDopeSheet(QWidget):
             self.delete_selected()
         elif k == Qt.Key.Key_A and e.modifiers() & Qt.KeyboardModifier.ControlModifier:
             self.select_all()
+        elif k in (Qt.Key.Key_G, Qt.Key.Key_S) and not self.model.selected and not e.modifiers():
+            tell = getattr(self.window(), "notice", None)
+            if tell is not None:
+                tell("Select keys first: click a diamond, or drag a box round several", 4000)
         elif k == Qt.Key.Key_S and self.model.selected:
             self.scale(2.0 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 0.5)
         elif k in (Qt.Key.Key_Left, Qt.Key.Key_Right) and self.model.selected:
@@ -1090,6 +1096,9 @@ class SceneDopePanel(QWidget):
         self.search.setClearButtonEnabled(True)
         self.search.setFixedWidth(LABEL_W - 8)
         self.search.textChanged.connect(self._search)
+        title = QLabel("Dope Sheet")
+        title.setObjectName("editorTitle")
+        tools.addWidget(title)
         tools.addWidget(self.search)
         self.only_btn = QToolButton()
         self.only_btn.setText("Only Show Selected")
@@ -1152,10 +1161,16 @@ class SceneDopePanel(QWidget):
         if self.only_btn.isChecked():
             self.sheet.model.only = self.selected_node
         self.sheet.resized()
-        m = self.sheet.model
-        self.setVisible(bool(m.channels) or self.selected_node in m.bodies)
+        self.setVisible(self.has_keys() and not self.closed)
         self.sheet.update()
         self._count()
+
+    closed = False  # by hand, from the Window menu
+
+    def has_keys(self) -> bool:
+        """Whether there is anything to show: keys, or a character to key."""
+        m = self.sheet.model
+        return bool(m.channels) or self.selected_node in m.bodies
 
     def _count(self) -> None:
         m = self.sheet.model

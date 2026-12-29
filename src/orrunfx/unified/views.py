@@ -26,7 +26,7 @@ referenced store's view once and place it by every instance transform.
 
 Edit layers are applied first (``BrickStore.resolve``); a view never reads half-applied layers. Each element
 carries the Morton key of the brick that made it (``brick``), so a caller can remake one region after an edit
-(``region=(lo, hi)``) and splice it in. Nothing in the app reads these yet except the ``Field Views`` node.
+(``region=(lo, hi)``) and splice it in. Nothing in the app reads these yet except the ``Shape Views`` node.
 ``python -m orrunfx.unified.views`` times them (``--help``).
 """
 

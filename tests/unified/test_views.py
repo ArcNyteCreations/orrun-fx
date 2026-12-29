@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """U2 views from bricks (docs/UNIFIED_FIELD.md "U2: views from bricks"): the mesh, splats, particles and strands
 made from a brick store agree with the source field and with each other; posing and instances are deform views;
-a region remakes the same elements; the Field Views node hands them on as geometry."""
+a region remakes the same elements; the Shape Views node hands them on as geometry."""
 
 import time
 from pathlib import Path

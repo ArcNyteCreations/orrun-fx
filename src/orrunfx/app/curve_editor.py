@@ -23,13 +23,13 @@ import math
 from collections.abc import Callable
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPainterPath, QPen, QPolygonF
-from PySide6.QtWidgets import QMenu, QWidget
+from PySide6.QtGui import QAction, QColor, QCursor, QFont, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtWidgets import QHBoxLayout, QMenu, QPushButton, QSizePolicy, QWidget
 
 from ..anim import curve as _C
 from ..anim import keys as _K
 from ..anim import many as _M
-from ..core.animation import INTERPOLATIONS
+from .icons import pixmap
 from .theme import TOKENS
 from .timeline import label_step
 
@@ -39,11 +39,35 @@ KEY_R = 6.0
 # curves told apart by line style as well as tone (bible v3 section 5: colour alone fails for colour-blind users)
 LINE_STYLES = (Qt.PenStyle.SolidLine, Qt.PenStyle.DashLine, Qt.PenStyle.DotLine, Qt.PenStyle.DashDotLine)
 MARGIN = 36.0
+LIST_W, LIST_ROW, ROOMY = 150.0, 20.0, 460  # the list of channels beside the curves, where the editor is wide enough for it
 CLICK = 3.0  # px the mouse may shake before a click is a drag
 SLIDE_PX = 200.0  # px from a slider tool's middle to its end
 OWN_KEYS = (Qt.Key.Key_Home, Qt.Key.Key_F, Qt.Key.Key_N, Qt.Key.Key_X, Qt.Key.Key_Y, Qt.Key.Key_Delete, Qt.Key.Key_A, Qt.Key.Key_G,
-            Qt.Key.Key_S, Qt.Key.Key_D, Qt.Key.Key_B)  # fmt: skip
+            Qt.Key.Key_S, Qt.Key.Key_D, Qt.Key.Key_B, Qt.Key.Key_T, Qt.Key.Key_V)  # fmt: skip
+CHANNEL_NAMES = {"translate": "Location", "rotate": "Rotation", "scale": "Scale",
+                 **{f"{k}.{a}": f"{a.upper()} {w}" for a in "xyz" for k, w in (("translate", "Location"), ("rotate", "Rotation"), ("scale", "Scale"))}}
+
+
+def channel_order(chan: str) -> tuple[int, str]:
+    """Location, Rotation and Scale first, as Blender lists them; the others by name."""
+    what = chan.partition(".")[0]
+    moves = ("translate", "rotate", "scale")
+    return (moves.index(what) if what in moves else len(moves), chan)
+
+
+def shown_channel(chan: str) -> str:
+    """A curve's name as Blender has it: X Location for translate.x, X Center for center.x."""
+    what, dot, axis = chan.rpartition(".")
+    plain = f"{axis.upper()} {what.replace('_', ' ').title()}" if dot and axis in "xyz" else chan.replace("_", " ").title()
+    return CHANNEL_NAMES.get(chan, plain)
+
+
 HANDLE_WORDS = {"free": "Free", "aligned": "Aligned", "vector": "Vector", "auto": "Automatic", "auto_clamped": "Auto Clamped"}
+
+
+INTERP_TIPS = {"constant": "Holds its value until the next key", "linear": "A straight line to the next key",
+               "bezier": "A curve you shape with the handles", "smooth": "Flows through every key without stopping at it; no handles",
+               "ease": "Slows down to a stop at every key; no handles"}
 
 
 class CurveEditor(QWidget):
@@ -74,8 +98,9 @@ class CurveEditor(QWidget):
         self.clip: dict[str, list] = {}  # copied keys
         self.fill_clean: Callable[[QMenu], None] = lambda _m: None  # the window adds the Clean Up menu
         self.user_view = False
-        self.normalize = True  # with several channels, each is scaled to -1..1 so all are readable
+        self.normalize = False  # on: with several channels, each is scaled to -1..1 so all are readable
         self.ranges: dict[str, tuple[float, float]] = {}
+        self.hidden: set[str] = set()  # the channels switched off in the list
 
     # -- model ----------------------------------------------------------------------------------------
     @property
@@ -112,6 +137,11 @@ class CurveEditor(QWidget):
         f = [_K.frame(self._keys(c)[i]) for c, mine in rows.items() for i in mine]
         return (min(f), max(f)) if any(len(mine) > 1 for mine in rows.values()) else None
 
+    @property
+    def seen(self) -> dict[str, dict]:
+        """The channels that are drawn and can be clicked."""
+        return {c: v for c, v in self.channels.items() if c not in self.hidden}
+
     def _keys(self, chan: str) -> list:
         return self.channels.get(chan, {}).get("keys", [])
 
@@ -122,11 +152,12 @@ class CurveEditor(QWidget):
         self.update()
 
     def select_all(self, on: bool = True) -> None:
-        self.choose({c: list(range(len(self._keys(c)))) for c in self.channels} if on else {})
+        self.choose({c: list(range(len(self._keys(c)))) for c in self.seen} if on else {})
 
     def set_channels(self, node: str | None, channels: dict[str, dict], frame_range: tuple[float, float]) -> None:
         if node != self.node:
             self.user_view = False
+            self.hidden = set()
             self.selected = self._grab = self._box = self._bend = None
         elif self._grab is not None and any(channels.get(c, {}).get("keys") != ks for c, ks in self._grab["was"].items()):
             self._drop(False)  # the keys being dragged were changed by something else
@@ -190,9 +221,9 @@ class CurveEditor(QWidget):
 
     def frame_all(self, frame_range: tuple[float, float] | None = None) -> None:
         f0, f1 = frame_range or (self.view[0], self.view[1])
-        vals = [self.norm(ch, v) for ch, c in self.channels.items() for _, v in c.get("samples", [])]
-        vals += [self.norm(ch, k[1]) for ch, c in self.channels.items() for k in c.get("keys", [])]
-        frames = [k[0] for c in self.channels.values() for k in c.get("keys", [])]
+        vals = [self.norm(ch, v) for ch, c in self.seen.items() for _, v in c.get("samples", [])]
+        vals += [self.norm(ch, k[1]) for ch, c in self.seen.items() for k in c.get("keys", [])]
+        frames = [k[0] for c in self.seen.values() for k in c.get("keys", [])]
         if frames:
             f0, f1 = min(f0, *frames), max(f1, *frames)
         lo, hi = (min(vals), max(vals)) if vals else (-1.0, 1.0)
@@ -204,7 +235,23 @@ class CurveEditor(QWidget):
 
     # -- mapping ---------------------------------------------------------------------------------------
     def _plot(self) -> QRectF:
-        return QRectF(MARGIN + 18, 20, max(10.0, self.width() - MARGIN - 30), max(10.0, self.height() - 34))
+        left = MARGIN + 18 + self._list_w()
+        return QRectF(left, 20, max(10.0, self.width() - left - 12), max(10.0, self.height() - 34))
+
+    def _list_w(self) -> float:
+        return LIST_W if self.channels and self.width() >= ROOMY else 0.0
+
+    def _row_at(self, p: QPointF) -> str | None:
+        """The channel whose row of the list is under a point."""
+        i = int((p.y() - 20 + self._list_from()) // LIST_ROW)
+        return list(self.channels)[i] if p.y() >= 20 and 0 <= i < len(self.channels) else None
+
+    def _list_from(self) -> float:
+        """How far the list is scrolled: far enough to show the active channel."""
+        over = len(self.channels) * LIST_ROW - (self.height() - 24)
+        if over <= 0 or self._active is None or self._active[0] not in self.channels:
+            return 0.0
+        return min(over, max(0.0, (list(self.channels).index(self._active[0]) + 1) * LIST_ROW - (self.height() - 24)))
 
     def to_px(self, f: float, v: float, chan: str | None = None) -> QPointF:
         r = self._plot()
@@ -224,7 +271,8 @@ class CurveEditor(QWidget):
         return QColor(AXIS_COLOURS.get(axis, CHANNEL_COLOURS[i % len(CHANNEL_COLOURS)]))
 
     def key_at(self, p: QPointF) -> tuple[str, int] | None:
-        for chan, c in self.channels.items():
+        mine = self._active[0] if self._active else None  # where curves lie on each other: the active one, then the one on top
+        for chan, c in sorted(reversed(self.seen.items()), key=lambda x: x[0] != mine):
             for i, k in enumerate(c.get("keys", [])):
                 q = self.to_px(k[0], k[1], chan)
                 if abs(q.x() - p.x()) <= KEY_R + 3 and abs(q.y() - p.y()) <= KEY_R + 3:
@@ -257,7 +305,7 @@ class CurveEditor(QWidget):
     def curve_at(self, p: QPointF) -> str | None:
         f, _ = self.from_px(p)
         best, dist = None, 12.0
-        for chan, c in self.channels.items():
+        for chan, c in self.seen.items():
             s = c.get("samples", [])
             if not s:
                 continue
@@ -270,13 +318,13 @@ class CurveEditor(QWidget):
     # -- drawing ---------------------------------------------------------------------------------------
     def paintEvent(self, _):
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         t = TOKENS
         p.fillRect(self.rect(), QColor(t["bg.input"]))
         r = self._plot()
         f0, f1, v0, v1 = self.view
         font = QFont(p.font())
-        font.setPixelSize(t["size.xs"])
+        font.setPixelSize(int(t["size.xs"]))
         p.setFont(font)
         # grid: frames along x, values along y
         fstep = label_step(r.width() / max(1e-6, f1 - f0), self.fps)  # numbered like the Timeline
@@ -297,15 +345,17 @@ class CurveEditor(QWidget):
             p.drawLine(QPointF(r.left(), y), QPointF(r.right(), y))
             p.setPen(QColor(t["text.faint"]))
             if not self.normalized:  # normalized curves share no single value scale
-                p.drawText(QRectF(0, y - 8, MARGIN + 12, 16), Qt.AlignRight | Qt.AlignVCenter, f"{v:.4g}")
+                p.drawText(QRectF(self._list_w(), y - 8, MARGIN + 12, 16), Qt.AlignRight | Qt.AlignVCenter, f"{0.0 if abs(v) < 1e-6 * vstep else v:.4g}")
             v += vstep
         if not self.channels:
             p.setPen(QColor(t["text.faint"]))
             p.drawText(self.rect(), Qt.AlignCenter,
-                       "Select an animated node. Key a parameter with its ◇ button in Properties,\n"
+                       "Select an animated object. Key a setting with its ◇ button in Properties,\n"
                        "or right-click a field to add an expression.")
         p.setClipRect(r.adjusted(-KEY_R - 2, -KEY_R - 2, KEY_R + 2, KEY_R + 2))
         for i, (chan, c) in enumerate(self.channels.items()):
+            if chan in self.hidden:
+                continue
             col = self.colour(chan, i)
             s = c.get("samples", [])
             if len(s) > 1:
@@ -343,22 +393,56 @@ class CurveEditor(QWidget):
             p.setPen(QColor(t["text"]))
             p.drawText(QRectF(r.left() + 6, r.bottom() - 18, r.width() - 12, 16), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                        self._grab["says"])
-        # legend
-        x = r.left() + 6
-        for i, chan in enumerate(self.channels):
-            p.setPen(self.colour(chan, i))
-            label = chan + (" (expression)" if self.channels[chan].get("expression") else "")
-            if self.normalized:
-                lo, hi = self.ranges[chan]
-                label += f"  {lo:.3g}…{hi:.3g}"
-            p.drawText(QRectF(x, r.top() + 2, 220, 16), Qt.AlignLeft | Qt.AlignVCenter, label)
-            x += p.fontMetrics().horizontalAdvance(label) + 16
+        self._draw_list(p, r)
         # playhead
         px = self.to_px(self.frame, 0).x()
         if r.left() <= px <= r.right():
             p.setPen(QPen(QColor(t["tl.playhead"]), 2))
             p.drawLine(QPointF(px, 0), QPointF(px, self.height()))
         p.end()
+
+    def _draw_list(self, p: QPainter, r: QRectF) -> None:
+        """Blender's list of channels: an eye, its color, its name; the active one is lit. A narrow editor has the names on its curves."""
+        t, wide = TOKENS, self._list_w()
+        step = LIST_ROW if wide else min(16.0, (r.height() - 4) / max(1, len(self.channels)))
+        y = 20.0 - self._list_from() if wide else r.top() + 2
+        if wide:
+            p.fillRect(QRectF(0, 0, wide, self.height()), QColor(t["bg.panel"]))
+            p.setClipRect(QRectF(0, 20, wide, self.height() - 20))
+        for i, chan in enumerate(self.channels):
+            label = shown_channel(chan) + (" (expression)" if self.channels[chan].get("expression") else "")
+            if self.normalized:
+                lo, hi = self.ranges[chan]
+                label += f"  {lo:.3g}…{hi:.3g}"
+            if not wide:
+                p.setPen(self.colour(chan, i))
+                p.drawText(QRectF(r.left() + 6, y, 320, 16), Qt.AlignLeft | Qt.AlignVCenter, label)
+                y += step
+                continue
+            if self._active is not None and self._active[0] == chan:
+                p.fillRect(QRectF(0, y, wide, step), QColor(t["bg.input"]))
+            off = chan in self.hidden
+            p.drawPixmap(QPointF(6, y + 3), pixmap("hide_on" if off else "hide_off", "text.faint" if off else "text", 14))
+            p.fillRect(QRectF(26, y + 4, 3, step - 8), self.colour(chan, i))
+            p.setPen(QColor(t["text.faint"] if off else t["text"]))
+            room = QRectF(35, y, wide - 39, step)
+            p.drawText(room, Qt.AlignLeft | Qt.AlignVCenter, p.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, int(room.width())))
+            y += step
+        p.setClipping(False)
+
+    def _list_click(self, chan: str, eye: bool, shift: bool) -> None:
+        """A row of the list: its eye hides the curve, its name chooses all its keys (Shift: these too)."""
+        if eye:
+            self.hidden ^= {chan}
+            self.picked = {k for k in self.picked if k[0] not in self.hidden}
+            if self._active not in self.picked:
+                self._active = min(self.picked, default=None)
+        else:
+            self.hidden.discard(chan)
+            keys = {(chan, i) for i in range(len(self._keys(chan)))}
+            self.picked = self.picked | keys if shift else keys
+            self._active = min(keys, default=None)
+        self.update()
 
     # -- interaction -----------------------------------------------------------------------------------
     def mousePressEvent(self, e):
@@ -382,6 +466,10 @@ class CurveEditor(QWidget):
                 self.key_menu(*hit).popup(e.globalPosition().toPoint())
             return
         if e.button() != Qt.LeftButton:
+            return
+        if pos.x() < self._list_w():
+            if (chan := self._row_at(pos)) is not None:
+                self._list_click(chan, pos.x() < 24, bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier))
             return
         if pos.y() < self._plot().top():
             self.frameRequested.emit(round(self.from_px(pos)[0]))
@@ -426,14 +514,14 @@ class CurveEditor(QWidget):
             chan, i, side, orig, alone = self._bend
             f, v = self.from_px(pos, chan)
             own = _K.extras(orig[i])
-            free = alone or (own.get("ht") == "free" and "hl" in own)
+            free = alone or own.get("ht") == "free"
             self._redrawn(chan, _C.with_handle(orig, i, side, f - orig[i][0], v - orig[i][1], align=not free))
             self.update()
             return
         if self._box is not None:
             self._box["at"] = pos
             r = QRectF(self._box["start"], pos).normalized()
-            inside = {(c, i) for c in self.channels for i, k in enumerate(self._keys(c)) if r.contains(self.to_px(k[0], k[1], c))}
+            inside = {(c, i) for c in self.seen for i, k in enumerate(self._keys(c)) if r.contains(self.to_px(k[0], k[1], c))}
             self.picked = self._box["before"] | inside
             if self._active not in self.picked:
                 self._active = min(self.picked, default=None)
@@ -626,7 +714,7 @@ class CurveEditor(QWidget):
             self._follow()
 
     def mouseDoubleClickEvent(self, e):
-        if e.button() != Qt.LeftButton or not self.node:
+        if e.button() != Qt.LeftButton or not self.node or e.position().x() < self._list_w():
             return
         chan = self.curve_at(e.position())
         if chan is None:
@@ -645,6 +733,8 @@ class CurveEditor(QWidget):
         k = 0.87 ** (e.angleDelta().y() / 120.0)
         f, v = self.from_px(e.position())
         f0, f1, v0, v1 = self.view
+        if e.position().x() < self._list_w():
+            return
         if e.modifiers() & Qt.ControlModifier:  # values only
             self.view = [f0, f1, v + (v0 - v) * k, v + (v1 - v) * k]
         else:
@@ -704,6 +794,10 @@ class CurveEditor(QWidget):
             self.delete_chosen()
         elif e.key() == Qt.Key.Key_A:
             self.select_all(not e.modifiers() & Qt.KeyboardModifier.AltModifier)
+        elif e.key() == Qt.Key.Key_T:
+            self._ask_kind("Interpolation Mode", self._fill_interpolation)
+        elif e.key() == Qt.Key.Key_V:
+            self._ask_kind("Handle Type", self._fill_handles)
         elif e.key() == Qt.Key.Key_G and self.picked:
             self._take("move")
         elif e.key() == Qt.Key.Key_S and self.picked:
@@ -740,22 +834,9 @@ class CurveEditor(QWidget):
         if (chan, i) not in self.picked:
             rows = {chan: [i]}
         n = sum(map(len, rows.values()))
-        m.addSection(f"{chan} @ frame {key[0]:g}" if n == 1 else f"{n} keys")
-        chosen = [self.channels[c]["keys"][j] for c, mine in rows.items() for j in mine]
-        for interp in INTERPOLATIONS:
-            a = m.addAction(interp.capitalize(), lambda it=interp: self.edit(_M.interpolation(self._all(), rows, it)))
-            a.setCheckable(True)
-            a.setChecked(all(k[2] == interp for k in chosen))
-        easing = m.addMenu("Easing")
-        for name in _K.EASINGS:
-            sub = easing.addMenu(name.capitalize())
-            for mode, word in (("in", "Ease In"), ("out", "Ease Out"), ("in_out", "Ease In and Out")):
-                sub.addAction(word, lambda it=name, md=mode: self.edit(_M.interpolation(self._all(), rows, it, md)))
-        kinds = m.addMenu("Handle Type")
-        for kind, word in HANDLE_WORDS.items():
-            a = kinds.addAction(word, lambda k=kind: self.edit(_M.handles(self._all(), rows, k)))
-            a.setCheckable(True)
-            a.setChecked(all(k[2] == "bezier" and _K.extras(k).get("ht", "auto_clamped") == kind for k in chosen))
+        m.addSection(f"{shown_channel(chan)} @ frame {key[0]:g}" if n == 1 else f"{n} keys")
+        self._fill_interpolation(m, rows)
+        self._fill_handles(m.addMenu("Handle Type"), rows)
         m.addSeparator()
         if n == 1 and _C.handles_at(self.channels[chan]["keys"], i).keys() == {"hl", "hr"}:
             m.addAction("Smooth Handles", lambda: self._smooth_handles(chan, i))
@@ -771,6 +852,120 @@ class CurveEditor(QWidget):
         m.addAction("Bake Channel to Keys", lambda: self.bake(chan))
         m.addAction("Delete Key" if n == 1 else f"Delete {n} Keys", self.delete_chosen)
         return m
+
+    def menu_row(self) -> QWidget:
+        """The View, Select, Channel and Key menus over the graph, as in Blender: what the keys do could only be found by key or by
+        a right click (testers, round ten)."""
+        bar = QWidget(self.parentWidget())
+        bar.setObjectName("panel")
+        bar.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(6, 2, 6, 2)
+        row.setSpacing(2)
+        for word, fill in (("View", self._fill_view), ("Select", self._fill_select), ("Channel", self._fill_channel), ("Key", self._fill_key)):
+            b = QPushButton(word)
+            b.setFlat(True)
+            m = QMenu(b)
+            m.setToolTipsVisible(True)
+            m.aboutToShow.connect(lambda m=m, fill=fill: (m.clear(), fill(m)))
+            b.setMenu(m)
+            row.addWidget(b)
+        row.addStretch(1)
+        return bar
+
+    @staticmethod
+    def _row(m: QMenu, word: str, do, on: bool = True, why: str = "") -> QAction:
+        a = m.addAction(word)
+        a.triggered.connect(lambda _=False: do())
+        a.setEnabled(on)
+        if not on:
+            a.setToolTip(why)
+        return a
+
+    def _fill_view(self, m: QMenu) -> None:
+        some = "The selected object has no keys yet"
+        self._row(m, "Frame All\tHome", lambda: (setattr(self, "user_view", False), self.frame_all()), bool(self.channels), some)
+        a = self._row(m, "Normalize\tN", lambda: self.set_normalize(not self.normalize))
+        a.setCheckable(True)
+        a.setChecked(self.normalize)
+        a.setToolTip("Scale each curve to fit")
+
+    def _fill_select(self, m: QMenu) -> None:
+        on, why = any(self._keys(c) for c in self.seen), "There are no keys to select"
+        self._row(m, "All\tA", self.select_all, on, why)
+        self._row(m, "None\tAlt+A", lambda: self.select_all(False), bool(self.picked), "Nothing is selected")
+        self._row(m, "Invert", lambda: self.choose({c: [i for i in range(len(self._keys(c))) if (c, i) not in self.picked] for c in self.seen}), on, why)
+
+    def _fill_channel(self, m: QMenu) -> None:
+        mine, why = set(self.rows()), "Select a key of the channel first"
+
+        def show(names: set[str]) -> None:
+            self.hidden = names
+            self.choose({c: v for c, v in self.rows().items() if c not in names})
+
+        self._row(m, "Hide Selected Curves", lambda: show(self.hidden | mine), bool(mine), why)
+        self._row(m, "Hide Unselected Curves", lambda: show({c for c in self.channels if c not in mine}), bool(mine), why)
+        self._row(m, "Reveal Curves", lambda: show(set()), bool(self.hidden), "Every curve is shown")
+        m.addSeparator()
+        self._row(m, "Bake Channel to Keys\tB", lambda: self.bake(), bool(self.channels), "The selected object has no keys yet")
+
+    def _fill_key(self, m: QMenu) -> None:
+        on, why, rows = bool(self.picked), "Select keys first: click one, or drag a box around them", self.rows()
+        self._row(m, "Move\tG", lambda: self._take("move"), on, why)
+        self._row(m, "Scale\tS", lambda: self._take("scale"), on, why)
+        m.addSeparator()
+        self._row(m, "Copy\tCtrl+C", self.copy, on, why)
+        self._row(m, "Paste at the Playhead\tCtrl+V", self.paste, bool(self.clip), "Copy keys first")
+        self._row(m, "Duplicate\tShift+D", self.duplicate, on, why)
+        self._row(m, "Delete\tX", self.delete_chosen, on, why)
+        m.addSeparator()
+        for word, fill in (("Interpolation Mode\tT", self._fill_interpolation), ("Handle Type\tV", self._fill_handles)):
+            sub = m.addMenu(word)
+            sub.setToolTipsVisible(True)
+            fill(sub, rows)
+            sub.setEnabled(on)
+        pull = m.addMenu("Slider Tools")
+        pull.setToolTipsVisible(True)
+        self._fill_pull(pull)
+        pull.setEnabled(on)
+        self.fill_clean(m)
+
+    def _fill_pull(self, pull: QMenu) -> None:
+        for name, (label, tip, *_rest) in _M.SLIDERS.items():
+            pull.addAction(label, lambda t=name: self._take(t)).setToolTip(f"{tip}. Move the mouse left and right, then click")
+
+    def _ask_kind(self, title: str, fill) -> None:
+        """T and V: a menu under the mouse for the selected keys, as in Blender."""
+        if not self.picked:
+            self.message.emit("Select keys first: click one, or drag a box around them")
+            return
+        m = QMenu(title, self)
+        m.addSection(title)
+        fill(m, self.rows())
+        m.popup(QCursor.pos())
+
+    def _fill_interpolation(self, m: QMenu, rows: dict) -> None:
+        chosen = [self.channels[c]["keys"][j] for c, mine in rows.items() for j in mine]
+        for interp in ("constant", "linear", "bezier", "smooth", "ease"):
+            a = m.addAction(interp.capitalize(), lambda it=interp: self.edit(_M.interpolation(self._all(), rows, it)))
+            a.setCheckable(True)
+            a.setChecked(all(k[2] == interp for k in chosen))
+            a.setToolTip(INTERP_TIPS[interp])
+        easing = m.addMenu("Easing")
+        for name in _K.EASINGS:
+            sub = easing.addMenu(name.capitalize())
+            for mode, word in (("in", "Ease In"), ("out", "Ease Out"), ("in_out", "Ease In and Out")):
+                sub.addAction(word, lambda it=name, md=mode: self.edit(_M.interpolation(self._all(), rows, it, md)))
+
+    def _fill_handles(self, kinds: QMenu, rows: dict) -> None:
+        chosen = [self.channels[c]["keys"][j] for c, mine in rows.items() for j in mine]
+        for kind, word in HANDLE_WORDS.items():
+            a = kinds.addAction(word, lambda k=kind: self.edit(_M.handles(self._all(), rows, k)))
+            a.setCheckable(True)
+            a.setChecked(bool(chosen) and all(k[2] == "bezier" and _K.extras(k).get("ht", "auto_clamped") == kind for k in chosen))
+
+        if chosen and not any(k[2] == "bezier" for k in chosen):
+            kinds.addSection("These keys have no handles yet: a type gives them some")
 
     def _smooth_handles(self, chan: str, i: int) -> None:
         """Both handles of a key in one line again (after Shift made a corner)."""

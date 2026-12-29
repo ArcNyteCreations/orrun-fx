@@ -109,6 +109,7 @@ def test_hair_export_needs_a_hair_node_and_reports_failure(app, tmp_path):
     w = MainWindow(end_frame=4)
     w.send("create_node", type="groom_fibres", name="groom1")
     wait(app, lambda: not w.busy)
+    w.selected_node = None  # (a new node is picked at once)
     assert EX.why_not(w, "hair") == "select a hair node"
     w.selected_node = "groom1"
     assert EX.fibre_node(w) == "groom1" and EX.why_not(w, "hair") == ""

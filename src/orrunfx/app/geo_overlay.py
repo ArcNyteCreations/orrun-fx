@@ -67,7 +67,7 @@ class OverlayMesh:
     # display rgb) run per tagged material, drawn in its look's colour; untagged runs use the display colour
     material_runs: list = field(default_factory=list)
     material_names: list = field(default_factory=list)  # each run's physical material name ("" untagged)
-    # ring or layer number per point (Field Inside's ``inside`` attribute), drawn as stripes on cut faces
+    # ring or layer number per point (Interior's ``inside`` attribute), drawn as stripes on cut faces
     inside: np.ndarray | None = None
     # a huge point cloud: its streamed LOD build (core/stream.View); crosses then come from refresh_stream
     stream: object = None
@@ -75,6 +75,7 @@ class OverlayMesh:
     stream_key: object = None
     stream_pick: object = None  # the camera's selection being gathered off the UI thread (a Future)
     stream_error_px: float = 0.0  # the error bound the last selection needed (above 1 px: budget-limited)
+    drawn: tuple | None = None  # what `shaded` made
     stream_kind: str = ""  # "points", "objects" (boxes) or "mesh" (triangles)
     box: Any = None  # (lo, hi) of a streamed geometry once known (what Frame All frames)
     stream_scale: object = None  # a streamed object cloud's scale (read only for the fallback)
@@ -88,6 +89,50 @@ def shading_normals(m: OverlayMesh) -> np.ndarray:
 
         m.normals = np.ascontiguousarray(CV.vertex_normals(m.points, m.tris), np.float32)
     return m.normals
+
+
+SHARP = float(np.cos(np.radians(30.0)))  # faces that meet more sharply than this keep their edge, as in Blender's Auto Smooth
+SHARP_TRIS = 30_000  # a denser mesh is smooth from point to point (the split takes up to 0.1 s there, once per cooked frame)
+
+
+def shaded(m: OverlayMesh) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(points, normals, triangles) to draw the faces with: the mesh's own, with a point of its own for each side of a sharp edge,
+    so that a box looks like a box. Worked out once per cooked result."""
+    if m.drawn is None:
+        nrm, T = shading_normals(m), np.asarray(m.tris).reshape(-1, 3)
+        streamed = m.stream is not None or m.inside is not None or len(T) > SHARP_TRIS
+        m.drawn = (m.points, nrm, m.tris) if streamed else _split_sharp(np.asarray(m.points, np.float32), nrm, T)
+    return m.drawn
+
+
+def _split_sharp(P: np.ndarray, N: np.ndarray, T: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    q = P[T].astype(np.float64)
+    big = np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])
+    size = np.linalg.norm(big, axis=1)
+    way = big / np.maximum(size, 1e-30)[:, None]
+    at, face = T.ravel(), np.repeat(np.arange(len(T)), 3)
+    net = np.linalg.norm([np.bincount(at, big[face, k], minlength=len(P)) for k in range(3)], axis=0)
+    # a point is worth splitting when its faces point apart: even in a row bent by 30 degrees they add up to this much
+    corner = np.flatnonzero((net < 0.985 * np.bincount(at, size[face], minlength=len(P)))[at] & (size[face] > 0))
+    if not len(corner):
+        return P, N, T
+    corner = corner[np.argsort(at[corner], kind="stable")]
+    _, first, many = np.unique(at[corner], return_index=True, return_counts=True)
+    if int((many.astype(np.int64) ** 2).sum()) > 8_000_000:  # (the hub of a huge fan)
+        return P, N, T
+    pairs = np.repeat(many, many)  # every corner at a point with every face at that point
+    a = np.repeat(np.arange(len(corner)), pairs)
+    b = np.repeat(np.repeat(first, many), pairs) + np.arange(len(a)) - np.repeat(np.cumsum(pairs) - pairs, pairs)
+    fa, fb = face[corner[a]], face[corner[b]]
+    near = (way[fa] * way[fb]).sum(1) > SHARP
+    own = np.stack([np.bincount(a[near], big[fb[near], k], minlength=len(corner)) for k in range(3)], 1)
+    own /= np.maximum(np.linalg.norm(own, axis=1), 1e-30)[:, None]
+    key = np.column_stack([at[corner], np.round(own * 1e4)]).astype(np.int64)
+    _, one, new = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    out = T.astype(np.int64).ravel().copy()
+    out[corner] = len(P) + new.ravel()
+    return (np.concatenate([P, P[at[corner[one]]]]), np.concatenate([np.asarray(N, np.float32), own[one].astype(np.float32)]).copy(),
+            out.reshape(-1, 3).astype(np.asarray(T).dtype))
 
 
 def _box_edges() -> np.ndarray:

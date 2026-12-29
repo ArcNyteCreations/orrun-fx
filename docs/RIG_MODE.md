@@ -106,7 +106,7 @@ dig cycle are the exit tests: `tests/core/test_rig.py` and `tests/app/test_rig_m
 
 A bone is a body with a `bone` (`{"head": [x, y, z], "tail": [x, y, z]}`) and one tree joint (id = the bone's
 name, anchored at the head: ball by default, hinge or fixed). Its parts ride it rigidly. Rig mode has three
-sub-tools, **1 Build**, **2 Pose**, **3 Weights** (buttons in the Rig box):
+sub-tools, **1 Edit**, **2 Pose**, **3 Weights** (buttons in the Rig box):
 
 | Do | Keys |
 | --- | --- |
@@ -120,7 +120,7 @@ sub-tools, **1 Build**, **2 Pose**, **3 Weights** (buttons in the Rig box):
 | Weights: click a part to bind it to the picked bone, Alt+click unbinds, A binds every free part | 3 |
 
 **The middle of the volume.** A click casts through the limb: the joint goes halfway through the thickness, then
-climbs the distance field to its ridge, so it sits on the limb's medial line from any side. Build works on the
+climbs the distance field to its ridge, so it sits on the limb's medial line from any side. Edit works on the
 rest model.
 
 **Mirror.** Names carry a side (`.L` = +x, `.R` = -x; `_L`, `Left` and a side inside a name like
@@ -155,7 +155,7 @@ parts that don't touch or blend is never crossed), weight `1/(g + h/2)^4`, norma
 Every cell also keeps the part it belongs to, so a sub-cell gap (the creature's tentacles are 6 mm apart) can't
 leak through trilinear reads.
 
-**Strokes** are an ordered list, like the Field Edit node, re-applied when the model or bones change: `add`,
+**Strokes** are an ordered list, like the Edit Shape node, re-applied when the model or bones change: `add`,
 `subtract`, `replace`, `blur`, `smooth`, `gradient` (between two points), `mirror` (`.L` <-> `.R` across x = 0),
 `normalize`. After each stroke the other unlocked bones are rescaled so the weights sum to one; locked bones keep
 theirs. `transfer` copies weights from a base mesh's points (nearest four, within three cells).

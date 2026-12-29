@@ -54,7 +54,8 @@ def test_shift_d_in_the_list_makes_a_copy(app, win):
 
 def test_the_object_menu_holds_what_the_keys_do(win):
     words = [a.text() for a in win.object_menu.actions() if a.text()]
-    assert {"Move", "Rotate", "Scale", "Duplicate", "Rename"} <= set(words)
+    assert {"Transform", "Duplicate", "Rename"} <= set(words)
+    assert [a.text() for a in win.transform_menu.actions()] == ["Move", "Rotate", "Scale"]
     anim = next(a.menu() for a in win.object_menu.actions() if a.text() == "Animation")
     assert "Insert Keyframe" in [a.text() for a in anim.actions()]
     assert all(not a.icon().isNull() for a in (win.act_turn, win.act_scale, win.act_duplicate, win.act_rename, win.act_key))

@@ -6,13 +6,14 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QCursor, QPainter
+from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QCursor, QKeySequence, QPainter
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
     QAbstractSpinBox,
     QApplication,
     QComboBox,
+    QDoubleSpinBox,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QScrollArea,
     QSlider,
+    QSpinBox,
     QStyle,
     QStyleOptionComboBox,
     QToolButton,
@@ -31,6 +33,59 @@ from PySide6.QtWidgets import (
 
 from ..core.params import choice_name
 from .icons import icon, pixmap
+
+
+class _WholeNumber(QObject):
+    """A click into a number field picks the whole number, so what is typed replaces it, as in Blender. A second click puts
+    the cursor between the digits, and clicks move it until the number is taken."""
+
+    def __init__(self, box: QSpinBox | QDoubleSpinBox):
+        super().__init__(box)
+        self.box, self.edit = box, box.lineEdit()
+        self.caret = self.picked = False
+        self.edit.installEventFilter(self)
+        box.editingFinished.connect(self._taken)
+
+    def _taken(self) -> None:
+        self.caret = self.picked = False
+        self.edit.setModified(False)
+
+    def eventFilter(self, obj, e) -> bool:  # noqa: N802 - Qt's name
+        kind = e.type()
+        if kind == QEvent.Type.MouseButtonPress and e.button() == Qt.MouseButton.LeftButton:
+            self.caret = self.edit.hasFocus() and (self.caret or self.picked or self.edit.isModified())
+        elif kind == QEvent.Type.MouseButtonRelease and e.button() == Qt.MouseButton.LeftButton and not self.caret and not self.edit.hasSelectedText():
+            self.box.selectAll()
+            self.picked = True
+            return True
+        elif kind == QEvent.Type.MouseButtonDblClick:
+            self.box.selectAll()  # the number, not the digits on one side of its point
+            return True
+        elif kind == QEvent.Type.FocusOut:
+            self.caret = self.picked = False
+        return False
+
+
+class WholeSpinBox(QSpinBox):
+    """A field for a whole number (see _WholeNumber)."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        _WholeNumber(self)
+
+    def keyPressEvent(self, e) -> None:
+        """Return takes the number and gives the keys back to the view, as every number field does."""
+        super().keyPressEvent(e)
+        if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and isinstance(view := getattr(self.window(), "viewport", None), QWidget):
+            view.setFocus(Qt.FocusReason.OtherFocusReason)
+
+
+class RealSpinBox(QDoubleSpinBox):
+    """A field for any number (see _WholeNumber)."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        _WholeNumber(self)
 
 
 def section_head(text: str) -> QLabel:
@@ -186,11 +241,23 @@ class PropPanel(QFrame):
 
     EDGE = 4  # px round the box for its shadow
 
-    def __init__(self, title: str, open_: bool = True):
+    INSET = 10  # px the rows of a box inside another stand further in
+
+    kept: dict[str, bool] = {}  # the boxes the user opened or closed: they stay so when a page is built again
+
+    def __init__(self, title: str, open_: bool = True, inner: bool = False, keep: str = ""):
+        """``inner``: a part of another group, in its box (Blender's subpanel): no box of its own. ``keep``: what it is remembered
+        by when its title isn't enough."""
         super().__init__()
+        self.keep = keep or title.split(" (")[0]
+        open_ = self.kept.get(self.keep, open_)
         self.setObjectName("propPanel")
+        self.inner = inner
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(self.EDGE + 6, self.EDGE + 3, self.EDGE + 8, self.EDGE + 8)
+        if inner:
+            lay.setContentsMargins(0, 2, 0, 0)
+        else:
+            lay.setContentsMargins(self.EDGE + 6, self.EDGE + 3, self.EDGE + 8, self.EDGE + 8)
         lay.setSpacing(4)
         self.toggle = QToolButton()
         self.toggle.setObjectName("panelHeader")
@@ -200,13 +267,14 @@ class PropPanel(QFrame):
         self.toggle.setCheckable(True)
         self.toggle.setChecked(open_)
         self.toggle.toggled.connect(self._set_open)
+        self.toggle.clicked.connect(lambda on: self.kept.__setitem__(self.keep, bool(on)))
         self._head = QHBoxLayout()
         self._head.setContentsMargins(0, 0, 0, 0)
         self._head.addWidget(self.toggle, 1)
         lay.addLayout(self._head)
         self.body = QWidget()
         self.body_layout = QVBoxLayout(self.body)
-        self.body_layout.setContentsMargins(4, 0, 0, 0)
+        self.body_layout.setContentsMargins(self.INSET if inner else 4, 0, 0, 0)
         self.body_layout.setSpacing(3)
         lay.addWidget(self.body)
         self._set_open(open_)
@@ -220,6 +288,8 @@ class PropPanel(QFrame):
         self.body.setVisible(on)
 
     def paintEvent(self, _e) -> None:
+        if self.inner:
+            return
         from .stage.paint import paint_card
 
         p = QPainter(self)
@@ -266,6 +336,11 @@ class EditorFocus(QObject):
         return False
 
     @staticmethod
+    def takes(editor: QWidget, key) -> bool:
+        """Whether ``editor`` has a use of its own for ``key``."""
+        return any(isinstance(c, EditorFocus) and key in c.keys for c in editor.children())
+
+    @staticmethod
     def under_mouse() -> QWidget | None:
         """The editor the mouse is right over, not over a panel or a button in it."""
         w = QApplication.widgetAt(QCursor.pos())
@@ -287,6 +362,8 @@ class EditorFocus(QObject):
         if not self.widget.window().isActiveWindow():
             return False
         f = QApplication.focusWidget()
+        if getattr(f, "keeps_focus", False):  # a pie over the view, until something is chosen
+            return False
         return not isinstance(f, (QLineEdit, QAbstractSpinBox, QTextEdit, QPlainTextEdit))
 
 
@@ -457,11 +534,35 @@ class LinesEdit(QPlainTextEdit):
         super().keyPressEvent(e)
 
 
+class SceneUndo(QObject):
+    """Ctrl+Z in a field takes back what is half typed there; with nothing half typed it is the scene's, as is Redo. A field
+    swallowed it whatever it held, so an undo pressed right after typing a setting was lost (bots, 2026-12-28)."""
+
+    def eventFilter(self, obj, e) -> bool:
+        kind = e.type()
+        if kind not in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress):
+            return False
+        edit = obj if isinstance(obj, QLineEdit) else obj.lineEdit() if isinstance(obj, QAbstractSpinBox) else None
+        if edit is None:
+            return False
+        if kind == QEvent.Type.KeyPress:
+            if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):  # taken: it is no longer half typed
+                QTimer.singleShot(0, edit, lambda: edit.setModified(False))
+            return False
+        box = obj.parent() if isinstance(obj, QLineEdit) else obj
+        if edit.isModified() or getattr(box, "half_typed", False) or not (e.matches(QKeySequence.StandardKey.Undo) or e.matches(QKeySequence.StandardKey.Redo)):
+            return False
+        e.ignore()  # the window's shortcut gets it
+        return True
+
+
 class WheelScrolls(QObject):
     """The wheel over a number, a list or a slider in a scrolling panel scrolls the panel and never changes the value
     (Ctrl+wheel does), as in Blender: a scroll down the sidebar must not edit what passes under the mouse."""
 
     def eventFilter(self, obj, e) -> bool:
+        if e.type() == QEvent.Type.Polish and isinstance(obj, (QAbstractSpinBox, QComboBox, QSlider)) and obj.focusPolicy() == Qt.FocusPolicy.WheelFocus:
+            obj.setFocusPolicy(Qt.FocusPolicy.StrongFocus)  # nor does it take the keys: Tab over the node editor went to the field scrolled past
         if e.type() != QEvent.Type.Wheel or e.modifiers() & Qt.KeyboardModifier.ControlModifier:
             return False
         field = obj.parent() if isinstance(obj, QLineEdit) else obj

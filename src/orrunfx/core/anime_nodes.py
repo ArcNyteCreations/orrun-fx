@@ -48,7 +48,7 @@ _STEADY = ParamSpec("Ignore Exposure", toggle=True, help="The picture shows the 
     "rim": colour("Rim Color", (1.0, 1.0, 1.0)), "rim_width": _unit("Rim Width", 0.0, "A bright band along the edge; 0 leaves it out"),
     "lamp": whole("Light", 0, 0, 1000, (0, 10), "The light it is drawn for: 0 is the scene's first lamp"),
     "direction": free("vector"),
-    "middle": num("Midtone Light", 0.5, 1e-6, soft=(0.05, 5.0), help="How bright counts as half lit, when all lamps count together")},
+    "middle": num("Midtone Level", 0.5, 1e-6, soft=(0.05, 5.0), help="How bright counts as half lit, when all lamps count together")},
     {"light": (choice("Light Source", ("one lamp", "a direction", "all lamps"), "One lamp keeps the shape of the shadow steady; a direction is this character's own light"), "one lamp"),
      "way": (ParamSpec("Light Direction", "", -1.0, 1.0, -1.0, 1.0, 0.01, 3, vector=True, help="Towards the light"), (0.4, -0.6, 0.7)),
      "strength": (_number("Strength", soft=(0.0, 2.0), help="Times the colors"), 1.0),
@@ -134,7 +134,7 @@ _RAYS = {"ray_camera": ("Camera", "Seen straight by the camera"), "ray_diffuse":
     "shadow_catcher": (ParamSpec("Shadow Catcher", toggle=True, help="Only the shadow on it shows, for putting the picture over film"), False),
     "lit_by": (ParamSpec("Light Linking", text=True, help="Names of lamps, with commas; empty is all of them, 'not rim' all but that one"), ""),
     "shadows_from": (ParamSpec("Shadow Linking", text=True, help="The lamps it throws a shadow from, written the same way"), "")},
-    shaders=("shader",), summary="[Holdout |holdout][Shadow Catcher |shadow_catcher][Lit By {lit_by}|lit_by]")  # fmt: skip
+    shaders=("shader",), summary="[Holdout |holdout][Shadow Catcher |shadow_catcher][Light Linking {lit_by}|lit_by]")  # fmt: skip
 def _seen_by(I, S, p, ctx):
     """Which rays see whatever has this look. A simulated object has the same settings in the Lens, under Visibility."""
     from dataclasses import replace

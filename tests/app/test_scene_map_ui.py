@@ -133,6 +133,7 @@ def test_dragging_the_map_never_moves_the_shot_camera(app, win):
     win.toggle_scene_map(True)
     win.map_panel.set_view("3d")
     pump(app, 0.8)  # the shot moves up while the panel slides out of the bottom arm
+    wait_until(lambda: win.viewport._glide_anim is None, 30, pump=app.processEvents)
     c = win.map_panel.canvas
     cam = win.viewport.camera
     before = (cam.target.copy(), cam.yaw, cam.pitch, cam.distance)

@@ -175,16 +175,16 @@ class PlacingUI:
         w.act_add_background = action("Background Image…", lambda: self.add_picture(background=True), None, "shading_texture", tip="The same, kept behind everything and seen from its front only")
         w.act_add_sides = action("Front and Side…", lambda: self.add_sides(), None, "shading_texture", tip="Pictures of the same thing from several sides, all the same height, each turned to its view")
         w.act_add_rope, w.act_add_cable, w.act_add_chain = (
-            action(k.capitalize(), partial(self._add_cable, k), None, "outliner_data_curve",
+            action(k.capitalize(), partial(self._add_cable, k), None, "cable",
                    tip=f"A {k} that hangs by its own weight between the two picked objects, or in front of the view") for k in PN.KINDS)
         return (_menu("Image", "shading_texture", [w.act_add_reference, w.act_add_background, w.act_add_sides]),
-                _menu("Cable", "outliner_data_curve", [w.act_add_rope, w.act_add_cable, w.act_add_chain]))
+                _menu("Cable", "cable", [w.act_add_rope, w.act_add_cable, w.act_add_chain]))
 
     def object_actions(self, action) -> tuple:
         """Drop and Settle, Drop Copies and Hang on Cable, for the Object menu."""
         return (action("Drop and Settle…", lambda: self.settle(), None, "rigid_body", tip="The picked objects fall, knock into each other and come to rest where they land"),
                 action("Drop Copies…", lambda: self.drop_copies(), None, "rigid_body", tip="Makes a pile: copies of the picked objects fall onto the one picked last"),
-                action("Attach Cable…", lambda: self.hang(), None, "outliner_data_curve", tip="Hangs the picked objects, or bulbs, flags or washing, along a picked cable"))
+                action("Attach Cable…", lambda: self.hang(), None, "cable", tip="Hangs the picked objects, or bulbs, flags or washing, along a picked cable"))
 
     def _ask(self, key: str, dialog: Ask) -> dict | None:
         self.dialog = dialog
@@ -262,7 +262,7 @@ class PlacingUI:
         keys = o.several()
         cables = [k for k in keys if self._is_cable(k)]
         if not cables:
-            self.win.notice("Pick a cable (Add > Cable), and with it the objects to hang on it", 6000)
+            self.win.notice("Select a cable (Add > Cable), and with it the objects to hang on it", 6000)
             return
         cable = cables[-1]
         things = [k for k in keys if k not in cables]

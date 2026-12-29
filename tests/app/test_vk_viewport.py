@@ -209,6 +209,19 @@ def test_field_view_traces_bricks_in_every_mode(vk_app):
     vp.close()
 
 
+def test_warming_up_for_a_first_shape_leaves_the_view_as_it_was(vk_app):
+    """The app draws a cube nobody sees while it opens, so the first real one doesn't stop the window."""
+    import orrunfx.core.nodegraph  # noqa: F401 - the app has the engine by now
+
+    vp = _view()
+    before = _rgb(vp.render_to_image(160, 120))
+    assert vp.warm_shapes()
+    assert vp.overlay_field is None and not vp.outlined
+    np.testing.assert_array_equal(_rgb(vp.render_to_image(160, 120)), before)
+    assert not vp.warm_shapes()  # once is enough
+    vp.close()
+
+
 def test_a_high_slope_bound_leaves_no_holes(vk_app):
     """A post on a plate, seen past the post: rays that skim it used up their steps when the field's slope bound was
     high (a filter's is about 20), and the plate behind it was missing."""

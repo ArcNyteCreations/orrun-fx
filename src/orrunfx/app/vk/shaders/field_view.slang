@@ -26,7 +26,7 @@ struct FieldView {
     float alpha;
     float grid_step;
     int ortho;  // 1: parallel rays along ortho_dir (the shadow map's view)
-    float2 pad;
+    float2 own;  // Lit, the object's own material: roughness (< 0: the film's) and metalness
     float4 ortho_dir;
     float4 look;  // Lit, the surface's own material: x roughness (< 0: the film's), y mottle scale (m), z amount
     float4 look2;  // rgb: the colour the mottling goes towards (display, as base)
@@ -750,7 +750,7 @@ DepthTargets field_fs(BoxOut i) {
     if (mode == 3) {  // Lit: the film's key light, sky and shadow map, in linear HDR
         float3 Lk = normalize(G.key_dir.xyz);
         float3 albedo = pow(base, float3(2.2));
-        float rough = G.rough, metallic = G.metallic;
+        float rough = V.own.x >= 0.0 ? V.own.x : G.rough, metallic = V.own.x >= 0.0 ? V.own.y : G.metallic;
         if (V.look.x >= 0.0) {  // the material's own look (MPM sand, snow, mud): its roughness and mottling
             rough = V.look.x;
             metallic = 0.0;

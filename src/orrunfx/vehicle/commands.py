@@ -33,6 +33,7 @@ class VehicleCommands:
         def field(self, node: str, frame: float = 0.0, graph: dict | None = None) -> Any: ...
         def _edit(self, label: str, change: Callable) -> Any: ...
         def get_node(self, name: str) -> dict: ...
+        def join_objects(self, objects: list, frame: float = 0.0) -> dict: ...
 
     def _vehicle_nodes(self, node: str) -> tuple[str, str | None]:
         """(the Vehicle node, the Drive node after it or None) for either of them."""
@@ -59,10 +60,11 @@ class VehicleCommands:
             raise _err(str(e)) from None
 
     def vehicle_add(self, node: str, curve: str = "", ground: str = "", mode: str = "follow path", start: float = 1.0,
-                    settings: dict | None = None) -> dict:
+                    settings: dict | None = None, wheels: list | None = None) -> dict:
         """Make the field model ``node`` a vehicle and drive it: a Vehicle and a Drive node go after it. Its wheels are the
-        parts called wheel or tire, else round shapes standing on the ground (vehicle_wheels names them by hand).
-        ``curve``: the Field Spline it drives along (none: a straight one of ten lengths is made, to bend in Curve mode).
+        parts called wheel or tire, else round shapes standing on the ground. ``wheels``: name them yourself, two or more: objects of
+        their own (they are joined to the model, which keeps its name) or parts of it; vehicle_wheels sets each one's steering and motor.
+        ``curve``: the Spline it drives along (none: a straight one of ten lengths is made, to bend in Curve mode).
         ``ground``: the terrain or street it stands on (none: the curve is the ground). ``mode``: "follow path" is exactly on
         the curve, "simulate" steers itself and can slide. ``settings``: any parameter of the two nodes, such as {speed,
         steering, drive, mass, stiffness, grip, drift}. Returns {vehicle, drive, curve, wheels}. One undo step."""
@@ -89,12 +91,19 @@ class VehicleCommands:
         if odd:
             raise _err(f"no setting {odd[0]!r}: Vehicle has {', '.join(N.VEHICLE)}; Drive has {', '.join(N.DRIVE)}")
         mine = {k: v for k, v in given.items() if k in N.VEHICLE}
+        if wheels is not None:
+            node, mine["wheels"] = self._own_wheels(node, wheels, float(start))
         drive = {"mode": mode, "start": float(start), **{k: v for k, v in given.items() if k in N.DRIVE}}
         out: dict = {}
+
+        key = SO.of_node(self.scene.graph, node)
+        whole = key is not None and SO.end_of(self.scene.graph, key) == node  # (the object stays itself: it ends in its drive)
 
         def add(g):
             v = g.add_node("vehicle", gr_name(g, node, "vehicle"), mine)
             _insert_after(g, node, v, "field")
+            if whole and key is not None:
+                SO.put(g.data, key, node=v)
             out["vehicle"] = v
 
         def gr_name(g, base, what):
@@ -119,6 +128,8 @@ class VehicleCommands:
             g.connect(line, "field", d, "curve")
             if ground:
                 g.connect(ground, "field", d, "ground")
+            if whole and key is not None:
+                SO.put(g.data, key, node=d)
             SO.adopt(g, d)
             for name in (curve, ground):  # (shown on their own from now on)
                 if name:
@@ -129,6 +140,26 @@ class VehicleCommands:
         self._edit(f"drive {node}", go)
         self._cooks(out["drive"], start)
         return {**out, "wheels": [w.part for w in v.wheels]}
+
+    def _own_wheels(self, node: str, wheels: list, start: float) -> tuple[str, str]:
+        """(the model with its picked wheels in it, those wheels as a Vehicle node's text). Wheels that are objects are joined to it."""
+        from ..core import scene_objects as SO
+
+        if not isinstance(wheels, list) or not all(isinstance(w, str) for w in wheels) or len(set(wheels)) < 2:
+            raise _err("name two wheels or more")
+        g = self.scene.graph
+        model = self.field(node, frame=start)
+        assert model is not None  # (vehicle_add looked)
+        ends = {w: SO.end_of(g, w) or w for w in dict.fromkeys(wheels)}
+        apart = [w for w, end in ends.items() if end not in model.nodes]
+        body = SO.of_node(g, node)
+        if body in apart or node in ends.values():
+            raise _err("the body can't be one of its own wheels")
+        if apart:
+            if body is None:
+                raise _err(f"{node!r} is not an object, so wheels can't be joined to it")
+            node = self.join_objects([body, *apart], start)["node"]
+        return node, json.dumps([M.Wheel(end).to_dict() for end in ends.values()])
 
     def vehicle_wheels(self, node: str, wheels: list | None = None) -> dict:
         """Name a vehicle's wheels by hand, or read them (no ``wheels``). Each is a part name, or {part, tire: the part of it

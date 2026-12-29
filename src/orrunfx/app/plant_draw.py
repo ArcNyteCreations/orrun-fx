@@ -19,6 +19,7 @@ from ..core.plant_commands import plant_chain
 from .draw_modes import DrawMode, _Box, _fit
 from .sculpt_mode import col
 from .ui_results import UiResults
+from .widgets import RealSpinBox
 
 PLANT_NOTE = "Plant · B branch · T trim · [ ] size of the trimmer · Esc drop the stroke · Tab: Object"
 SWAYS = ("plant_wind", "plant_react")  # they bend a plant and leave its foot where it is
@@ -294,7 +295,7 @@ class PlantBox(_Box):
         self.boxes: dict[str, tuple[QLabel, QDoubleSpinBox]] = {}
         for key, word, tip, hi, step, fn in (("size", "Radius", "Radius of the trimmer, meters  ([ and ])", 100.0, 0.05, mode.set_size),
                                              ("shoots", "Side Shoots", "Of drawn branches: 0 bare, 1 as many as the species would have", 1.0, 0.1, mode.set_shoots)):  # fmt: skip
-            t, s = QLabel(word), QDoubleSpinBox()
+            t, s = QLabel(word), RealSpinBox()
             s.setRange(0.01 if key == "size" else 0.0, hi)
             s.setSingleStep(step)
             s.setDecimals(2)

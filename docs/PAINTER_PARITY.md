@@ -37,7 +37,7 @@ export, where the field is remeshed and baked.
 | Fill layers | **Built**: per-channel sources: constant, noise, grooves (machined marks), projection, triplanar / planar / cylindrical images, text |
 | Folders with their own masks | **Built**: `kind: "folder"`, up to 4 deep; the children composite, then the folder blends by its opacity x its masks (shader ops 6/7) |
 | Blend modes per channel, opacity | **Built**: normal, multiply, add, subtract, screen, overlay, detail per channel; layer and folder opacity |
-| Everything as nodes | **Better**: every layer, folder, mask, generator, texture and filter is a node wired into Field Paint; the Paint box and the `paint_*` commands edit those nodes (`paint/graph.py`). |
+| Everything as nodes | **Better**: every layer, folder, mask, generator, texture and filter is a node wired into Paint Surface; the Paint box and the `paint_*` commands edit those nodes (`paint/graph.py`). |
 | Duplicate layer | **Built**: `paint_duplicate_layer` |
 | Filter layers | **Built**: blur, sharpen, warp, levels, hue on everything below, kept editable (`paint/filters.py`) |
 | Instance layers, anchor points | In part: one mask or texture node can feed several layers. **Later**: a layer read by layers above it |
@@ -80,7 +80,7 @@ export, where the field is remeshed and baked.
 | Smudge, soften, clone | **Built**: `paint_stroke(brush=...)`; replayed on the paint below, so they stay editable |
 | Polygon fill | **Built** as region fill: a face, a smooth region or a whole piece under a click, or a named face or part (`paint_fill_region`) |
 | Paths | **Built**: `paint_path` stays a path: drag its points, change its brush. Wide spacing gives rivets and stitches. **Later**: ribbons |
-| Lazy mouse, straight lines | **Built**: Steady (the brush trails the cursor), Shift-click |
+| Lazy mouse, straight lines | **Built**: Stabilize Stroke (the brush trails the cursor), Shift-click |
 | Radial symmetry | **Built**: up to 64 copies round an axis |
 | Particle brushes | **Later** (physics-driven weathering from our own solvers) |
 

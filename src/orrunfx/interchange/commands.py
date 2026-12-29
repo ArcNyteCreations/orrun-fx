@@ -91,7 +91,7 @@ class FileCommands:
     def import_scene(self, path: str, kind: str = "auto", name: str = "", scale: float = 1.0, offset: float = 0.0,
                      camera: bool = True) -> dict:
         """Bring a USD, Alembic, glTF or FBX file in as one undo step. ``kind``: "geometry" makes a File Geometry node
-        that moves as the file does (caches, animated characters, sets), "field" makes a Field Import of a still prop to
+        that moves as the file does (caches, animated characters, sets), "field" makes a Import Model of a still prop to
         model with, "camera" takes only the camera, and "auto" picks geometry for what moves and a field for what
         stands still. ``camera``: also make the file's first camera, with its movement, the render camera. ``scale``:
         on top of the file's units (an Alembic file names none and is read as metres: 0.01 for centimetres).

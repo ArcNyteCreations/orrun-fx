@@ -256,7 +256,7 @@ class LightingCommands:
         return (None, None, eye) if b is None else ([float(x) for x in b[0]], [float(x) for x in b[1]], eye)
 
     def list_light_presets(self, group: str = "") -> dict:
-        """Lighting presets by group (Studio, Real world, Epic, Magical): name, label, group, what it does, its lamps,
+        """Lighting presets by group (Studio, Outdoor, Dramatic, Stylized): name, label, group, what it does, its lamps,
         its world kind and the view it suggests. "studio" is the old viewport light (scenes without lighting)."""
         from ..look import lighting as LT
         from .commands import CommandError
@@ -495,7 +495,7 @@ class LightingCommands:
         """Add a lamp (kind sun, point, spot or area) at ``position``, aimed at ``target`` (default: 2 m up and in
         front of the scene's middle, aimed at it), with ``power`` (W, sun W/m^2; 0 = about 3 W/m^2 on the target)
         and any other light settings (get_lighting lists them). Returns the lighting. One undo step."""
-        from ..look import LIGHT_KINDS, Light, _rgb
+        from ..look import LIGHT_KINDS, Light, _rgb, studio_look
         from .commands import CommandError
 
         if kind not in LIGHT_KINDS:
@@ -503,10 +503,10 @@ class LightingCommands:
         look = scene_look(self.scene)
         names = {x.name for x in look.lights}
         if not name:
-            i = 1
-            while f"{kind}{i}" in names:
+            name, i = kind.capitalize(), 1
+            while name in names:
                 i += 1
-            name = f"{kind}{i}"
+                name = f"{kind.capitalize()} {i}"
         if name in names:
             raise CommandError(f"there is already a light named {name!r}")
         lo, hi, _ = self._subject()
@@ -531,7 +531,9 @@ class LightingCommands:
             li = replace(li, power=float(power))
         except (TypeError, ValueError) as e:
             raise CommandError(str(e)) from None
-        return self._set_look(replace(look, lights=[*look.lights, li]), f"add light {name}")
+        # the viewport's own studio lamps go once the scene has a light, also when the scene has only fog or a world of its own
+        mine = look.lights if self.scene.lighting and look.lights != studio_look().lights else []
+        return self._set_look(replace(look, lights=[*mine, li]), f"add light {name}")
 
     def set_light(self, name: str, target: list[float] | None = None, **values) -> dict:
         """Change a lamp's settings (get_lighting lists them; e.g. power, position, color, temperature,
@@ -572,10 +574,10 @@ class LightingCommands:
         lights[idx] = li
         if li.name != name:
             look = replace(look, blockers=[replace(b, lights=tuple(li.name if x == name else x for x in b.lights)) for b in look.blockers])
-            with self._as_one(f"light {name}"):
+            with self._as_one(f"rename light {name}"):
                 self._rename_props("light:" + name, "light:" + li.name)
-                return self._set_look(replace(look, lights=lights), f"light {name}")
-        return self._set_look(replace(look, lights=lights), f"light {name}")
+                return self._set_look(replace(look, lights=lights), f"rename light {name}")
+        return self._set_look(replace(look, lights=lights), f"change light {name}")
 
     def remove_light(self, name: str) -> dict:
         """Remove a lamp. One undo step."""

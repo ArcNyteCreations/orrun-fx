@@ -288,7 +288,7 @@ boxes per camera.
 
 ### Streamed meshes
 
-`src/orrunfx/core/meshstream.py` does the same for a mesh over 2M points or 2M triangles (Field to Mesh of a
+`src/orrunfx/core/meshstream.py` does the same for a mesh over 2M points or 2M triangles (Shape to Mesh of a
 town, a big scan):
 
 1. `Tris` numbers the fan triangles of the closed polygons (as `Geometry.triangles`) and makes any span of them

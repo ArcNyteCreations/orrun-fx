@@ -44,6 +44,7 @@ from ..core.params import choice_name
 from ..core.terrain_commands import ADDS, NEAR_DETAIL, TILE_SIZES
 from ..terrain import presets as TP
 from .widgets import ChoiceBox, PropPanel
+from .widgets import RealSpinBox
 
 DEFAULT_TILE = 0.0  # all of the land
 DEFAULT_DETAIL = 0.0  # as fine as suits its size
@@ -84,7 +85,7 @@ class _Pictures(QListWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)  # else room is kept for a second one
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)  # as tall as all of them: the page scrolls
 
     def resizeEvent(self, e) -> None:
         w = self.viewport().width() - 2
@@ -92,6 +93,8 @@ class _Pictures(QListWidget):
         icon = min(cell - 14, 240)  # 14 and 26: the name and the theme's padding; a cell too small loses the name
         self.setIconSize(QSize(icon, icon * 2 // 3))
         self.setGridSize(QSize(cell, icon * 2 // 3 + 26))
+        rows = -(-self.count() // max(w // 96, 1))
+        self.setFixedHeight(rows * self.gridSize().height() + 2 * self.frameWidth() + 6)
         super().resizeEvent(e)
 
 
@@ -109,7 +112,7 @@ class Row:
         self.slider.setRange(0, STEPS)
         self.slider.setAccessibleName(spec.label)
         self.slider.setToolTip(spec.help or spec.label)
-        self.box = QDoubleSpinBox()
+        self.box = RealSpinBox()
         self.box.setRange(float(spec.min) * self.k, float(spec.max) * self.k)
         self.box.setDecimals(int(spec.decimals) if self.k == 1.0 else 2)
         self.box.setSingleStep(float(spec.step) if self.k == 1.0 else 0.1)
@@ -225,23 +228,25 @@ class TerrainBuildPanel(QWidget):
         v = QVBoxLayout(self.start_box)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(8)
-        presets = PropPanel("Terrain Presets")
-        v.addWidget(presets)
-        self.gallery = _Pictures()
-        self.gallery.setObjectName("landforms")
-        self.gallery.setViewMode(QListView.ViewMode.IconMode)
-        self.gallery.setResizeMode(QListView.ResizeMode.Adjust)
-        self.gallery.setMovement(QListView.Movement.Static)
-        self.gallery.setMinimumHeight(372)
-        for name in TP.names():
-            f = PICTURES / "terrain" / f"{name}.jpg"
-            # loaded whole: an icon made from the file keeps the first size it was drawn at
-            it = QListWidgetItem(QIcon(QPixmap(str(f))), choice_name(TP.PRESETS[name]["label"]))
-            it.setData(Qt.ItemDataRole.UserRole, name)
-            it.setToolTip(TP.PRESETS[name]["help"])
-            self.gallery.addItem(it)
-        self.gallery.itemClicked.connect(lambda it: self.start_preset(it.data(Qt.ItemDataRole.UserRole)))
-        presets.body_layout.addWidget(self.gallery)
+        self.galleries: dict[str, _Pictures] = {}
+        for i, (group, names) in enumerate(TP.GROUPS.items()):  # under the headings of Add > Terrain
+            box = PropPanel(group, i == 0)
+            v.addWidget(box)
+            self.galleries[group] = g = _Pictures()
+            g.setObjectName("landforms")
+            g.setAccessibleName(group)
+            g.setViewMode(QListView.ViewMode.IconMode)
+            g.setResizeMode(QListView.ResizeMode.Adjust)
+            g.setMovement(QListView.Movement.Static)
+            for name in names:
+                f = PICTURES / "terrain" / f"{name}.jpg"
+                # loaded whole: an icon made from the file keeps the first size it was drawn at
+                it = QListWidgetItem(QIcon(QPixmap(str(f))), choice_name(TP.PRESETS[name]["label"]))
+                it.setData(Qt.ItemDataRole.UserRole, name)
+                it.setToolTip(TP.PRESETS[name]["help"])
+                g.addItem(it)
+            g.itemClicked.connect(lambda it: self.start_preset(it.data(Qt.ItemDataRole.UserRole)))
+            box.body_layout.addWidget(g)
         place = PropPanel("Elevation Data")
         v.addWidget(place)
         v = place.body_layout
@@ -255,7 +260,7 @@ class TerrainBuildPanel(QWidget):
         cast(QLineEdit, self.place_box.lineEdit()).setPlaceholderText("Latitude, longitude (United States)")
         self.place_box.setToolTip("Two numbers, as a map site gives them, such as 37.74, -119.58. Fetched free from the US Geological Survey")
         row = QHBoxLayout()
-        self.wide_box = QDoubleSpinBox()
+        self.wide_box = RealSpinBox()
         self.wide_box.setRange(0.5, 40.0)
         self.wide_box.setValue(8.0)
         self.wide_box.setDecimals(1)
@@ -309,7 +314,7 @@ class TerrainBuildPanel(QWidget):
         self.brush_words: dict[str, QLabel] = {}
         for i, (key, word, tip, hi, step, dec) in enumerate((("size", "Size", "Radius of the brush, or how wide a line is", 1e5, 5.0, 1), ("strength", "Strength", "How much one stroke does", 1e4, 0.1, 2),
                                               ("soft", "Falloff", "0 a hard edge, 1 fades from the middle", 1.0, 0.05, 2))):  # fmt: skip
-            s = QDoubleSpinBox()
+            s = RealSpinBox()
             s.setRange(0.01 if key == "size" else 0.0, hi)
             s.setSingleStep(step)
             s.setDecimals(dec)
@@ -349,7 +354,7 @@ class TerrainBuildPanel(QWidget):
         self.add_menu = QMenu(self.add_btn)
         for what, word in (("sea", "Sea"), ("water", "Water Surface"), ("rivers", "River Banks"), ("erosion", "Erosion"),
                            ("ravines", "Ravines"), ("rock layers", "Strata"), ("cliffs", "Cliffs"), ("pattern", "Noise Pattern"),
-                           ("snow line", "Snow line"), ("colours", "Color Palette")):  # fmt: skip
+                           ("snow line", "Snow Line"), ("colours", "Color Palette")):  # fmt: skip
             self.add_menu.addAction(word, lambda what=what: self.edit("terrain_add", what=what))
         assert len(self.add_menu.actions()) == len(ADDS)
         self.add_btn.setMenu(self.add_menu)
@@ -391,9 +396,9 @@ class TerrainBuildPanel(QWidget):
         self.fly_box = QCheckBox("Follow Viewport")
         self.fly_box.setToolTip("Fine ground where you look from in this window too: it is built once you stop moving, which takes a while on a large tile")
         self.fine_box.currentIndexChanged.connect(lambda _i: self.refresh())
-        form.addRow("Tile Size", self.tile_box)
+        form.addRow("Built Area", self.tile_box)
         form.addRow("Background Resolution", self.detail_box)
-        form.addRow("Detail Displacement", self.fine_box)
+        form.addRow("Smallest Detail", self.fine_box)
         form.addRow("", self.follow_box)
         form.addRow("", self.fly_box)
         v.addLayout(form)
@@ -446,7 +451,7 @@ class TerrainBuildPanel(QWidget):
         self.start_box.setVisible(not has or self.other_btn.isChecked())
         self._sync_settings()
         if not has:
-            self.status.setText(f"The terrain can't be made: {self.watch.error}" if self.watch.error else "No terrain yet. Pick one below: it is there in a moment, and every part of it can be changed.")
+            self.status.setText(f"The terrain can't be made: {self.watch.error}" if self.watch.error else "No terrain. Choose a preset")
             return
         text = f"{_metres(round(self.land_width()))} across"
         if pv is None or pv.rough:

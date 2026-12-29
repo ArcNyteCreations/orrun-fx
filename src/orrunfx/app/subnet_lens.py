@@ -3,7 +3,7 @@
 you can do with it (go in, unpack, package as an asset; save or put back an asset being edited).
 
 A promoted setting is the inner node's own field: changing it here changes that node (one undo step, like any
-setting). Drag a setting's name from a node's Lens onto the subnet (in the Node Editor, or onto the path bar inside
+setting). Drag a setting's name from a node's settings onto the subnet (in the Node Editor, or onto the path bar inside
 it) to promote it; right-click a promoted name to move it to a group, rename it or take it off.
 """
 
@@ -33,7 +33,7 @@ def fill(mw, net: str) -> None:
     asset = rec.get("asset")
     mw._title_row("nodetree", "text", rec.get("label", net), "Asset being edited" if asset else "Subnet")
     about = QLabel(f"Holds {len(held)} node{'s' if len(held) != 1 else ''}. Enter (or a double-click) goes in, "
-                   "U comes back up. Drag a setting's name from a node's Lens onto the subnet to show it here.")
+                   "U comes back up. Drag a setting's name from a node's settings onto the subnet to show it here.")
     about.setObjectName("faint")
     about.setWordWrap(True)
     mw.params_layout.addWidget(about)
@@ -119,7 +119,7 @@ def fill(mw, net: str) -> None:
             lab.setToolTip(f"{item['target']} · right-click to group, rename or take it off")
         mw.params_layout.addWidget(panel)
     if not params:
-        none = QLabel("No settings shown here yet: drag a setting's name from an inner node's Lens onto this "
+        none = QLabel("No settings shown here yet: drag a setting's name from an inner node's settings onto this "
                       "subnet, or onto the path bar while you are inside it.")
         none.setObjectName("faint")
         none.setWordWrap(True)

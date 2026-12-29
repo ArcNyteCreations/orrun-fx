@@ -8,7 +8,7 @@ made fresh every frame from three things:
   position, like guides and skin splats), up to ``K`` nearby guides with smooth weights, and a few numbers
   hashed from its id (length jitter, frizz phase, level-of-detail rank). About 76 bytes per fibre;
 * the **posed skin** (its points; the triangles never change);
-* the **guides now** (the Fiber Solver's or the groom's points).
+* the **guides now** (the Hair Dynamics's or the groom's points).
 
 Each render fibre blends its guides' shapes, each turned by the smallest rotation that takes the guide's skin
 normal to the fibre's own (so the blend holds on curved skin and under any pose: it moves exactly with a rigid

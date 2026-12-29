@@ -215,7 +215,7 @@ def test_field_harden_from_sim_turns_the_set_liquid_into_a_part():
     e.set_node_param("al", "temperature", 940.0)
     e.set_node_param("al", "contact", 20000.0)
     with pytest.raises(CommandError):
-        e.field_harden_from_sim("al", 0.5)  # not a Field From Liquid node
+        e.field_harden_from_sim("al", 0.5)  # not a Solid from Liquid node
     out = e.field_harden_from_sim(seconds=1.0)
     assert out["written"] and out["frozen"] > 0
     f = G.Graph(e.scene.graph).evaluate(out["node"], frame=24)["field"]

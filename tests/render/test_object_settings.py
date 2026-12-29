@@ -109,3 +109,20 @@ def test_a_final_render_holds_them_too(engine, tmp_path, monkeypatch):
     engine.set_render_settings(width=16, height=16, spp=1, output=str(tmp_path / "k_##.png"))
     engine.render_final(frames="4-6")  # it holds frame 3, which is not rendered itself
     assert seen[4][0] == seen[5][0] != seen[6][0] and seen[4][1] != seen[5][1]
+
+
+@pytest.mark.usefixtures("vulkan")
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_field_shape_has_them_too(moved):
+    e = Engine()
+    e.new_scene()
+    one, two = (e.add_shape("field_box")["id"] for _ in range(2))
+    if moved:
+        e.place_object(one, location=[2, 0, 0])
+    e.set_object_props(one, {"shadow_catcher": True, "ray_glossy": False})
+    sc, _ = O.build_scene(O.shot_from_engine(e), 32, 24)
+    seen = [sc.materials[f.material].seen for f in sc.fields]
+    assert len(seen) == 2 and sorted(s is None for s in seen) == [False, True]
+    s = next(s for s in seen if s is not None)
+    assert s.catcher and not s.glossy
+    assert two not in (e.scene.graph.get("props") or {})

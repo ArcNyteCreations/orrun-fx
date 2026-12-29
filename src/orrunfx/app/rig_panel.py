@@ -9,7 +9,7 @@ nothing else in the box is.
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from ..core.params import ParamSpec
 from ..rig import spec as S
@@ -17,6 +17,7 @@ from .rig_mode import STATE_GLYPH
 from .stage.components import PanelFrame, StageButton, ui_font
 from .stage.editbox import BOX_W, ScrubField
 from .theme import TOKENS
+from .tool_rows import Rows, box, rows_in, side_by_side
 
 MAX_ROWS = 10
 ANGLE = ParamSpec("Angle", "°", -100000, 100000, -180, 180, 1.0, 1)
@@ -28,7 +29,7 @@ DAMPING = ParamSpec("Damping", "N s/m", 0, 1e8, 0, 5000, 10.0, 1)
 PRELOAD = ParamSpec("Preload", "N", -1e8, 1e8, -5000, 5000, 10.0, 1)
 # a spring's settings: (key, spec, label, from the joint's SI value to the field's units)
 SPRING = (("stiffness", STIFFNESS, "Stiffness", 1e-3), ("damping", DAMPING, "Damping", 1.0),
-          ("preload", PRELOAD, "Preload", 1.0), ("rest", LENGTH, "Rest (no pull)", 1e3))  # fmt: skip
+          ("preload", PRELOAD, "Preload", 1.0), ("rest", LENGTH, "Rest Length", 1e3))  # fmt: skip
 
 
 def _rgb(key: str) -> str:
@@ -49,18 +50,6 @@ class RigPanel(PanelFrame):
         rim = int(TOKENS["space.2"])
         lay.setContentsMargins(rim + 4, rim, rim + 4, rim)
         lay.setSpacing(int(TOKENS["space.1"]))
-        head = QHBoxLayout()
-        self.title = QLabel("")
-        self.title.setObjectName("rigBoxTitle")
-        self.title.setFont(ui_font("size.md", bold=True))
-        self.title.setWordWrap(True)
-        self.kind = QLabel("Rig")
-        self.kind.setFont(ui_font("size.xs"))
-        head.addWidget(self.title, 1)
-        head.addWidget(self.kind)
-        lay.addLayout(head)
-        tools = QHBoxLayout()  # R2a: Pose and Weights live inside Rig mode as sub-tools (1, 2, 3)
-        tools.setSpacing(int(TOKENS["space.1"]))
         from .rig_bones import TOOL_WORDS, TOOLS
 
         tips = {"build": "Lay bones and joints: E then click or drag along a limb (1)",
@@ -73,29 +62,31 @@ class RigPanel(PanelFrame):
             b.setObjectName(f"rigTool_{t}")
             b.clicked.connect(lambda _=False, t=t: self.mode.set_tool(t))
             self.tool_buttons[t] = b
-            tools.addWidget(b)
-        tools.addStretch(1)
-        lay.addLayout(tools)
+        lay.addWidget(side_by_side(*self.tool_buttons.values()))  # Pose and Weights are parts of Rig mode (1, 2, 3)
+        self.picked = box("", "rigPicked", self)
+        self.title = self.picked.toggle
+        lay.addWidget(self.picked)
         self.readouts = QLabel("")
         self.readouts.setObjectName("rigModeReadouts")
         self.readouts.setFont(ui_font("size.sm", mono=True))
         self.readouts.setTextFormat(Qt.TextFormat.RichText)
         self.readouts.setWordWrap(True)
-        lay.addWidget(self.readouts)
-        self.fields = QWidget(self)
-        self.grid = QGridLayout(self.fields)
-        self.grid.setContentsMargins(0, 0, 0, 0)
-        self.grid.setHorizontalSpacing(int(TOKENS["space.1"]))
-        lay.addWidget(self.fields)
+        self.picked.body_layout.addWidget(self.readouts)
+        self.sheet = QWidget(self)  # the picked joint's settings
+        self.grid = Rows()
+        self.sheet.setLayout(self.grid)
+        self.picked.body_layout.addWidget(self.sheet)
+        self.pose_how = QLabel("")
+        self.pose_how.setFont(ui_font("size.xs"))
+        self.picked.body_layout.addWidget(self.pose_how)
         self.scrubs: dict[str, ScrubField] = {}
-        self.key_btn = StageButton("Key", "Key this joint at the current frame (I)")
+        self.key_btn = StageButton("Insert Keyframe", "Key this joint at the current frame (I)")
         self.key_btn.setObjectName("rigModeKey")
         self.key_btn.clicked.connect(lambda: self.mode.key())
-        self.key_all_btn = StageButton("Key All", "Key every joint at the current frame (I with none picked)")
+        self.key_all_btn = StageButton("Key All Bones", "Key every bone at this frame (I with none selected)")
         self.key_all_btn.setObjectName("rigModeKeyAll")
         self.key_all_btn.clicked.connect(lambda: self.mode.key(every=True))
-        mode_row = QHBoxLayout()
-        mode_row.setSpacing(int(TOKENS["space.1"]))
+        self.picked.body_layout.addWidget(side_by_side(self.key_btn, self.key_all_btn))
         self.kinematic_btn = StageButton(
             "Kinematic", "The rig goes exactly where it is keyed (P flips)", checkable=True
         )
@@ -103,31 +94,25 @@ class RigPanel(PanelFrame):
                                                     "joints can break, rocks fall (P flips)", checkable=True)  # fmt: skip
         self.kinematic_btn.clicked.connect(lambda: self._mode("kinematic"))
         self.physical_btn.clicked.connect(lambda: self._mode("physical"))
-        mode_row.addWidget(self.kinematic_btn)
-        mode_row.addWidget(self.physical_btn)
-        mode_row.addStretch(1)
-        mode_row.addWidget(self.key_all_btn)
-        lay.addLayout(mode_row)
-        self.list_label = QLabel("Joints")
+        joints = box("Joints", "rigJoints", self)
+        lay.addWidget(joints)
+        self.list_label = QLabel("")
         self.list_label.setFont(ui_font("size.xs"))
-        lay.addWidget(self.list_label)
+        self.list_label.setWordWrap(True)
+        joints.body_layout.addWidget(self.list_label)
         self.rows = QWidget(self)
         self.rows_lay = QVBoxLayout(self.rows)
         self.rows_lay.setContentsMargins(0, 0, 0, 0)
         self.rows_lay.setSpacing(2)
-        lay.addWidget(self.rows)
+        joints.body_layout.addWidget(self.rows)
         self.join_btn = StageButton("Join Parts", "Make one model of this shape and others, so joints can go between them. It takes "
                                     "this shape's material; one undo takes them apart again")  # fmt: skip
         self.join_btn.setObjectName("rigJoinParts")
         self.join_btn.clicked.connect(self.mode.join_parts)
-        lay.addWidget(self.join_btn)
         self.parts_btn = StageButton("Rig Parts", "Fit ready joints to this model, a wheel set or parts you saved, at its own size; "
                                      "or save this model's joints as a part")  # fmt: skip
         self.parts_btn.setObjectName("rigParts")
         self.parts_btn.clicked.connect(self.mode.rig_parts)
-        lay.addWidget(self.parts_btn)
-        acts = QHBoxLayout()
-        acts.setSpacing(int(TOKENS["space.1"]))
         self.bind_btn = StageButton("Bind", "The picked parts move together as one body (B)")
         self.bind_btn.clicked.connect(self.mode.bind)
         self.parent_btn = StageButton("Parent To…", "The picked parts go where another part or bone goes; a joint they have stays (Ctrl+P)")
@@ -137,12 +122,6 @@ class RigPanel(PanelFrame):
         self.joint_btn.clicked.connect(self.mode.start_place)
         self.rocks_btn = StageButton("Rocks", "Drop a dozen rocks on the picked body in Physical mode")
         self.rocks_btn.clicked.connect(self._rocks)
-        for b in (self.bind_btn, self.parent_btn, self.joint_btn, self.rocks_btn):
-            acts.addWidget(b)
-        acts.addStretch(1)
-        lay.addLayout(acts)
-        bone_acts = QHBoxLayout()
-        bone_acts.setSpacing(int(TOKENS["space.1"]))
         self.bone_btn = StageButton("Bone", "Then click a limb (a bone to its middle) or drag along it (a chain) (E)", checkable=True)
         self.bone_btn.clicked.connect(self.mode.start_bone)
         self.ik_btn = StageButton(
@@ -151,16 +130,19 @@ class RigPanel(PanelFrame):
         self.ik_btn.clicked.connect(self.mode.add_ik)
         self.mirror_btn = StageButton("Mirror", "The picked bone (and its chain) on the other side (M)")
         self.mirror_btn.clicked.connect(self.mode.mirror)
+        self.xmirror_btn = StageButton("X-Axis Mirror", "New bones get a twin on the other side of the model", checkable=True)
+        self.xmirror_btn.setObjectName("rigXMirror")
+        self.xmirror_btn.clicked.connect(self.mode.set_x_mirror)
         self.ikfk_btn = StageButton("IK/FK", "Flip the picked bone's chain between IK and FK, keeping the pose (F)")
         self.ikfk_btn.clicked.connect(self.mode.ik_fk)
         self.autobind_btn = StageButton("Automatic Weights", "Bind every free part to the bone holding most of it (A)")
         self.autobind_btn.clicked.connect(self.mode.auto_bind)
-        for b in (self.bone_btn, self.ik_btn, self.mirror_btn, self.ikfk_btn, self.autobind_btn):
-            bone_acts.addWidget(b)
-        bone_acts.addStretch(1)
-        lay.addLayout(bone_acts)
-        soft = QHBoxLayout()  # R2b: soft weights, on soft parts in Weights
-        soft.setSpacing(int(TOKENS["space.1"]))
+        self.build_box = box("Bones and Joints", "rigBuild", self)
+        lay.insertWidget(2, self.build_box)
+        self.build_box.body_layout.addWidget(side_by_side(self.bone_btn, self.joint_btn, self.xmirror_btn))
+        self.build_box.body_layout.addWidget(side_by_side(self.ik_btn, self.mirror_btn, self.bind_btn, self.parent_btn))
+        self.build_box.body_layout.addWidget(side_by_side(self.join_btn, self.parts_btn))
+        self.picked.body_layout.addWidget(self.ikfk_btn)
         self.lock_btn = StageButton("Lock", "Lock the picked bone's weights: strokes and normalising leave them (K)",
                                     checkable=True)  # fmt: skip
         self.lock_btn.clicked.connect(self.mode.lock_bone)
@@ -172,10 +154,16 @@ class RigPanel(PanelFrame):
                                   "instead of linear blend (D)", checkable=True)  # fmt: skip
         self.dq_btn.clicked.connect(self.mode.switch_deform)
         self.soft_buttons = (self.lock_btn, self.smooth_btn, self.wmirror_btn, self.dq_btn)
-        for b in self.soft_buttons:
-            soft.addWidget(b)
-        soft.addStretch(1)
-        lay.addLayout(soft)
+        self.weight_box = box("Weights", "rigWeights", self)
+        lay.insertWidget(2, self.weight_box)
+        self.weight_box.body_layout.addWidget(self.autobind_btn)
+        self.weight_box.body_layout.addWidget(side_by_side(*self.soft_buttons[:2]))
+        self.weight_box.body_layout.addWidget(side_by_side(*self.soft_buttons[2:]))
+        physics = box("Physics", "rigPhysics", self)
+        lay.addWidget(physics)
+        rows_in(physics).add("Type", side_by_side(self.kinematic_btn, self.physical_btn), "Whether the rig follows its keys exactly or is simulated")
+        physics.body_layout.addWidget(self.rocks_btn)
+        lay.addStretch(1)
         self._key = None
         self.hide()
 
@@ -190,7 +178,9 @@ class RigPanel(PanelFrame):
         phys = info.get("mode") == "physical"
         self.kinematic_btn.setChecked(not phys)
         self.physical_btn.setChecked(phys)
-        self.kind.setText("Rig · physical" if phys else "Rig")
+        self.build_box.setVisible(m.tool == "build")
+        self.key_all_btn.setVisible(bool(m.bones()))
+        self.weight_box.setVisible(m.tool == "weights")
         self._fill_joint()
         self._fill_rows()
         self.bind_btn.setVisible(bool(m.parts) and m.tool == "build")
@@ -201,6 +191,8 @@ class RigPanel(PanelFrame):
             b.setChecked(t == m.tool)
         self.bone_btn.setVisible(m.tool == "build")
         self.bone_btn.setChecked(m.bone_placing)
+        self.xmirror_btn.setVisible(m.tool == "build")
+        self.xmirror_btn.setChecked(m.x_mirror)
         self.joint_btn.setChecked(m.placing)
         self.ik_btn.setVisible(m.tool == "build" and bool(m.bone))
         self.mirror_btn.setVisible(m.tool == "build" and bool(m.bone))
@@ -243,17 +235,18 @@ class RigPanel(PanelFrame):
             bits.append(f"<span style='color:{dim}'>set by {row['by']}</span>")
         self.readouts.setText(" · ".join(bits))
         self.readouts.setVisible(bool(bits))
-        key = (m.joint, j["kind"] if j else None)
+        key = (m.joint, j["kind"] if j else None, m.tool == "pose", m.info.get("mode"))
         if key != self._key:
             for s in self.scrubs.values():
                 s.flush()
             self.scrubs = {}
-            while self.grid.count():
-                it = self.grid.takeAt(0)
-                w = it.widget() if it is not None else None
-                if w is not None and w is not self.key_btn:
-                    w.hide()
-                    w.deleteLater()
+            old, self.sheet = self.sheet, QWidget(self)
+            self.grid = Rows()
+            self.sheet.setLayout(self.grid)
+            self.picked.body_layout.replaceWidget(old, self.sheet)
+            old.hide()
+            old.deleteLater()
+            self.pose_how.setText("")
             self._key = key
             self.key_btn.hide()
             if j is not None:
@@ -261,62 +254,34 @@ class RigPanel(PanelFrame):
         if j is not None:
             self.key_btn.setVisible(m.joint in m.info.get("free", []) and S.has_channel(j))
             self._refill(j, row)
-        self.fields.setVisible(j is not None)
+        self.sheet.setVisible(bool(self.scrubs))
+        self.pose_how.setVisible(bool(self.pose_how.text()))
 
     def _build(self, j: dict, row: dict) -> None:
         m = self.mode
-        r = 0
         ang = j["kind"] in S.ANGULAR
-        k = 1.0 if ang else 1000.0
+        k, unit = (1.0, ANGLE) if ang else (1000.0, LENGTH)
         free = m.joint in m.info.get("free", [])
         if free and not isinstance(row.get("value"), list) and S.has_channel(j):
-            self._scrub("value", ANGLE if ang else LENGTH, "Value", r, lambda v: m.pose_value(m.joint, v / k))
-            self.grid.addWidget(self.key_btn, r, 2)
-            r += 1
-        elif free and S.has_channel(j):  # a ball joint: posed by dragging, keyed here
-            lab = QLabel("Pose: drag it in the view")
-            lab.setFont(ui_font("size.xs"))
-            self.grid.addWidget(lab, r, 0, 1, 2)
-            self.grid.addWidget(self.key_btn, r, 2)
-            r += 1
+            self._scrub("value", unit, "Rotation" if ang else "Location", lambda v: m.pose_value(m.joint, v / k))
+        elif free and S.has_channel(j) and m.tool != "pose":  # a ball joint: posed by dragging, keyed here
+            self.pose_how.setText("Turn it with the Pose tool  (2)")
         if "limits" in row:
-            self._scrub(
-                "lo",
-                ANGLE if ang else LENGTH,
-                "Low limit",
-                r,
-                lambda v: self._limit(0, v / k),
-            )
-            self._scrub(
-                "hi",
-                ANGLE if ang else LENGTH,
-                "High limit",
-                r + 1,
-                lambda v: self._limit(1, v / k),
-            )
-            r += 2
+            self._scrub("lo", unit, "Limit Min", lambda v: self._limit(0, v / k))
+            self._scrub("hi", unit, "Limit Max", lambda v: self._limit(1, v / k))
         if j["kind"] == "spring":
             for name, spec, label, scale in SPRING:
-                self._scrub(name, spec, label, r, lambda v, n=name, sc=scale: self._set({n: v / sc}))
-                r += 1
-        self._scrub(
-            "motor", LIMIT_FORCE, "Motor limit (0: none)", r, lambda v: self._set({"motor": {"limit": v * 1000.0}})
-        )
-        self._scrub(
-            "break",
-            BREAK_FORCE,
-            "Break force (0: never)",
-            r + 1,
-            lambda v: self._set({"break": {**(j.get("break") or {}), "force": v * 1000.0}}),
-        )
+                self._scrub(name, spec, label, lambda v, n=name, sc=scale: self._set({n: v / sc}))
+        if j["kind"] in S.TREE and j.get("child") in m.bones() and m.info.get("mode") != "physical":
+            return  # a bone of a rig that only follows its keys: no motor pulls it and nothing breaks
+        self._scrub("motor", LIMIT_FORCE, "Motor Max Force", lambda v: self._set({"motor": {"limit": v * 1000.0}}), "The most its motor pulls with; 0: no motor")
+        self._scrub("break", BREAK_FORCE, "Break Force", lambda v: self._set({"break": {**(j.get("break") or {}), "force": v * 1000.0}}),
+                    "It breaks above this; 0: never")
 
-    def _scrub(self, key: str, spec: ParamSpec, label: str, r: int, commit) -> None:
-        lab = QLabel(label)
-        lab.setFont(ui_font("size.xs"))
-        f = ScrubField(spec, 0.0, label, self.fields)
+    def _scrub(self, key: str, spec: ParamSpec, label: str, commit, tip: str = "") -> None:
+        f = ScrubField(spec, 0.0, label, self.sheet)
         f.committed.connect(commit)
-        self.grid.addWidget(lab, r, 0)
-        self.grid.addWidget(f, r, 1)
+        self.grid.add(label, f, tip)
         self.scrubs[key] = f
 
     def _refill(self, j: dict, row: dict) -> None:

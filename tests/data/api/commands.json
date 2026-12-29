@@ -1,5 +1,5 @@
 {
- "api": "1.62",
+ "api": "1.63",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -193,6 +193,11 @@
    "frame": "required",
    "name": "optional",
    "note": "optional"
+  },
+  "add_modifier": {
+   "object": "required",
+   "settings": "optional",
+   "type": "required"
   },
   "add_moon": {
    "**": "optional",
@@ -1098,6 +1103,7 @@
    "name": "optional",
    "output": "optional",
    "pos": "optional",
+   "show": "optional",
    "source": "optional",
    "target": "optional",
    "type": "required"
@@ -1283,6 +1289,10 @@
   "dump_ui": {
    "at": "optional",
    "max_lines": "optional"
+  },
+  "duplicate_modifier": {
+   "modifier": "required",
+   "object": "required"
   },
   "duplicate_object": {
    "move": "optional",
@@ -2300,6 +2310,11 @@
    "node": "required",
    "to": "required"
   },
+  "move_modifier": {
+   "by": "optional",
+   "modifier": "required",
+   "object": "required"
+  },
   "move_network_items": {
    "boxes": "optional",
    "dots": "optional",
@@ -2392,6 +2407,9 @@
    "material": "optional",
    "max_modes": "optional",
    "name": "required"
+  },
+  "object_modifiers": {
+   "object": "required"
   },
   "object_place": {
    "frame": "optional",
@@ -3073,6 +3091,10 @@
   },
   "remove_marker": {
    "frame": "required"
+  },
+  "remove_modifier": {
+   "modifier": "required",
+   "object": "required"
   },
   "remove_moon": {
    "name": "required"
@@ -3830,6 +3852,12 @@
    "net": "required",
    "pos": "optional"
   },
+  "set_subnet_output": {
+   "net": "required",
+   "output": "required",
+   "socket": "required",
+   "source": "required"
+  },
   "set_tank": {
    "hi": "required",
    "lo": "required"
@@ -4120,6 +4148,11 @@
    "name": "required",
    "offset": "required"
   },
+  "turn_modifier": {
+   "modifier": "required",
+   "object": "required",
+   "on": "required"
+  },
   "undo": {},
   "ungroup_objects": {
    "name": "optional",
@@ -4152,7 +4185,8 @@
    "mode": "optional",
    "node": "required",
    "settings": "optional",
-   "start": "optional"
+   "start": "optional",
+   "wheels": "optional"
   },
   "vehicle_hitch": {
    "coupling": "optional",

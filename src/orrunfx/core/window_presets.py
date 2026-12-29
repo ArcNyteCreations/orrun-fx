@@ -130,7 +130,7 @@ WINDOWS = {
     "warning": Ready("Warning", "A red alert with a bar for the time left", "Warning", _warning, 0.9, "warning"),
     "choice": Ready("Choice", "A question with buttons", "Choose", _choice, 0.75),
     "monitor": Ready("Monitor", "Running graphs, pipes that flow, lamps and a log: a machine's or a doctor's screen", "Monitor", _monitor, 1.4, "amber"),
-    "empty": Ready("Empty", "A window to fill in yourself", "Window", lambda w: None, 0.8),
+    "empty": Ready("Blank", "A window to fill in yourself", "Window", lambda w: None, 0.8),
 }
 
 

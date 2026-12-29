@@ -9,7 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDoubleSpinBox, QLabel  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDoubleSpinBox, QLabel, QMenu  # noqa: E402
 
 from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import MainWindow  # noqa: E402
@@ -105,7 +105,20 @@ def test_wires_only_join_matching_sockets(view):
     drag(view, heavy.socket_pos("objects", False), solver.socket_pos("objects", True))
     assert added == [("heavy", "objects", "liquid_solver", "objects")]
     drag(view, solver.socket_pos("objects", True), heavy.socket_pos("objects", False))
-    assert len(added) == 1 and "Drag from an output" in msgs[-1]
+    assert added[1:] == [("heavy", "objects", "liquid_solver", "objects")]  # the same wire, drawn from its other end
+
+
+def test_a_wire_pulled_out_of_an_input_asks_for_a_node_that_feeds_it(view, monkeypatch):
+    asked, msgs = [], []
+    monkeypatch.setattr(view, "add_menu", lambda at, **k: asked.append(k) or QMenu())
+    monkeypatch.setattr(QMenu, "popup", lambda *a: None)
+    view.message.connect(msgs.append)
+    solver = view.items_by_id["liquid_solver"]
+    at = solver.socket_pos("objects", True)
+    drag(view, at, at)
+    assert not asked and "Drag from here to an output" in msgs[-1]
+    drag(view, at, at + QPointF(-60, 260))
+    assert [k["gives"] for k in asked] == ["objects"]
 
 
 def test_selecting_any_node_reports_it(view):

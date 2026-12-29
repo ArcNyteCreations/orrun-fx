@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Field Edit ops on poly cages (Edit mode M2): promotion and Blender's box-modelling verbs on named features.
+"""Edit Shape ops on poly cages (Edit mode M2): promotion and Blender's box-modelling verbs on named features.
 
 ``fields.edit`` hands an op here when its feature sits on a cage (or the op is the promotion itself). The cage is
 read from the recipe node, changed by ``orrunfx.fields.core.cage_edit`` in the shape's own frame, and written back

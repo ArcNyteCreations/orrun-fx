@@ -78,7 +78,7 @@ def test_melted_steel_pours_into_the_water_solver_with_the_same_mass():
 def test_pour_needs_a_tank_and_a_melt_node():
     e = pour_engine()
     e.create_node("field_erode", "wear", {})
-    with pytest.raises(CommandError, match="not a Field Melt node"):
+    with pytest.raises(CommandError, match="not a Melt node"):
         e.field_pour("wear")
     e2 = Engine()
     e2.create_node("field_box", "bar", {"size": [0.2, 0.04, 0.04]})
@@ -147,7 +147,7 @@ def test_hot_gas_melts_at_the_speed_its_heat_flux_allows():
 
 
 def test_gas_heat_entries_round_trip_and_play_on_the_melt_node():
-    """A gas snapshot written as a heat entry (what field_heat_from_sim writes) parses back, and the Field Melt
+    """A gas snapshot written as a heat entry (what field_heat_from_sim writes) parses back, and the Melt
     node melts with it only during its window."""
     entry = M.gas_heat_entry(hot_layer(), 0.0, 2.0)
     (h,) = M.parse_heat(json.dumps([entry]))
@@ -201,7 +201,7 @@ def test_an_acid_bath_dissolves_below_its_level_only():
 
 
 def test_acid_spray_and_bath_through_the_erode_node():
-    """field_acid adds a spray or a bath to a Field Erode node (one undo step each); aluminium dissolves faster
+    """field_acid adds a spray or a bath to a Erode node (one undo step each); aluminium dissolves faster
     than steel, titanium barely; bad input is refused."""
     depth = {}
     for mat in ("aluminium", "steel", "titanium"):

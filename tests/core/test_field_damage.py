@@ -155,7 +155,7 @@ def test_edits_are_listed_removed_and_undone():
     e.undo()
     assert len(e.field_damage_list("dmg")["edits"]) == 3
     assert e.field_damage_remove("dmg")["edits"] == 0
-    with pytest.raises(CommandError, match="not a Field Damage node"):
+    with pytest.raises(CommandError, match="not a Damage node"):
         e.field_shoot("plate", [0, 1, 0], [0, -1, 0])
     with pytest.raises(CommandError, match="half as deep"):
         e.field_dent("dmg", [0, 0.01, 0], [0, -1, 0], radius=0.01, depth=0.02)

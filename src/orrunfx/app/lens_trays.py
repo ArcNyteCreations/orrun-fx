@@ -42,14 +42,18 @@ from PySide6.QtWidgets import (
 
 from ..core.params import choice_name
 from ..scene import object_props as OP
+from .object_tabs import TAB, WORDS
 from . import slider_field
 from .widgets import PropPanel
 from .theme import TOKENS
+from .widgets import RealSpinBox, WholeSpinBox
 
-TRAY_ICONS = {"DATA": "object_data", "OBJECT": "properties", "TRANSFORM": "empty_axis", "VISIBILITY": "hide_off",
-              "DISPLAY": "shading_texture", "CUSTOM": "text", "NODES": "nodetree"}
-TRAY_WORDS = {"DATA": "Data", "OBJECT": "Object", "TRANSFORM": "Transform", "VISIBILITY": "Visibility",
-              "DISPLAY": "Display", "CUSTOM": "Custom", "NODES": "Nodes"}
+TRAY_ICONS = {"DATA": "object_data", **{k: v[0] for k, v in WORDS.items()}}
+TRAY_WORDS = {"DATA": "Object", **{k: v[1] for k, v in WORDS.items()}}
+# the boxes of the settings every object has, on its Object tab, in Blender's order; those not in OPEN start closed
+ORDER = ("Rotation", "Delta Transform", "Transform Locks", "Relations", "Collections", "Instancing", "Motion Paths", "Motion Blur",
+         "Visibility", "Ray Visibility", "Mask", "Light Linking", "Viewport Display")
+OPEN = ("Relations", "Collections", "Visibility")
 
 
 def data_path(name: str, key: str) -> str:
@@ -106,6 +110,7 @@ class PropRow(QWidget):
                 w.setCurrentIndex(self.p.options.index(v))
             elif isinstance(w, QLineEdit):
                 w.setText(str(v))
+                w.setCursorPosition(0)
         self.mark(changed)
 
     def _tell(self, now) -> None:
@@ -122,7 +127,7 @@ class PropRow(QWidget):
             w.toggled.connect(lambda on: self.on_set(p.key, on))
             return w
         if k == "int":
-            ib = QSpinBox()
+            ib = WholeSpinBox()
             ib.setRange(int(max(p.lo, -2**31)), int(min(p.hi, 2**31 - 1)))
             ib.setValue(int(v))
             ib.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)  # the painted arrows left no room for the number
@@ -130,7 +135,7 @@ class PropRow(QWidget):
             ib.editingFinished.connect(lambda: self._tell(ib.value()))
             return ib
         if k == "float":
-            fb = QDoubleSpinBox()
+            fb = RealSpinBox()
             fb.setRange(max(p.lo, -1e9), min(p.hi, 1e9))
             fb.setDecimals(p.decimals)
             fb.setSingleStep(p.step)
@@ -154,7 +159,7 @@ class PropRow(QWidget):
                     checks.append(cb)
                     hl.addWidget(cb)
                 else:
-                    sb = QDoubleSpinBox()
+                    sb = RealSpinBox()
                     sb.setRange(-1e6, 1e6)
                     sb.setDecimals(3)
                     sb.setValue(float(v[i]))
@@ -166,7 +171,7 @@ class PropRow(QWidget):
             return box
         if k == "enum":
             cbx = QComboBox()
-            cbx.addItems(list(p.names or map(choice_name, p.options)))
+            cbx.addItems(list(p.names or (o if set(o) <= set("XYZ") else choice_name(o.lower(), p.label) for o in p.options)))
             cbx.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)  # as narrow as the panel
             cbx.setMinimumContentsLength(6)
             cbx.setCurrentIndex(p.options.index(v))
@@ -180,6 +185,7 @@ class PropRow(QWidget):
             return ce
         te = QLineEdit(str(v))
         te.setMaxLength(p.most)
+        te.setCursorPosition(0)  # longer than the field: its start shows
         te.editingFinished.connect(lambda: self._tell(te.text()))
         return te
 
@@ -218,15 +224,17 @@ class PropRow(QWidget):
 
 
 class LensTrays(QWidget):
-    """The tab column and the tray pages. Built fresh for each object the Lens shows (MainWindow._fill_params)."""
+    """The settings of a simulated object on the tabs every object has (object_tabs.py): Object, Physics and Material. Built fresh for
+    each object the Lens shows (MainWindow._fill_params). ``without``: settings it has elsewhere under another name."""
 
-    def __init__(self, name: str, kind: str, info: dict, on_set: Callable[[dict], None], state: dict):
+    def __init__(self, name: str, kind: str, info: dict, on_set: Callable[[dict], None], state: dict, without: tuple = ()):
         super().__init__()
         self.setObjectName("lensTrays")
         self.name, self.kind, self.state = name, kind, state
         self.on_set = on_set
-        self._rows: dict[str, list[PropRow]] = {}  # tray -> its rows, made when the tray is first looked at (a filter looks at all)
-        self._to_make: dict[str, Callable[[], None]] = {}
+        self._rows: dict[str, list[PropRow]] = {}  # tray -> its rows, made when their box is first opened (a filter looks at all)
+        self._to_make: dict[str, partial[None]] = {}  # box -> what makes its rows
+        self.unused: list[PropRow] = []
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(4)
@@ -267,21 +275,38 @@ class LensTrays(QWidget):
         foot.addWidget(self.count)
         outer.addLayout(foot)
         self.tabs: dict[str, QToolButton] = {}
-        self.data_page = self._page("DATA")
-        self.data_layout = self._lay(self.data_page)
+        self.places = {k: self._lay(self._page(k)) for k in ("DATA", "PHYSICS", "MATERIAL")}
+        self.data_page = self.pages.widget(0)
         values, changed = info["values"], set(info["changed"])
         self.n_changed = len(changed)
+        sections: dict[str, list] = {}
         for tray in OP.trays(kind):
-            self._page(tray.key)
-            self._to_make[tray.key] = partial(self._make, tray, values, changed)
-        self.nodes_page = self._page("NODES")
+            self._rows[tray.key] = []
+            for section, props in tray.sections.items():
+                sections.setdefault(section, []).extend((tray.key, p) for p in props if p.key in values and p.key not in without)
+                # (one not in ``values``: an edit on its way gave the name to another kind of thing; the panel is filled again after it)
+        common = QWidget()
+        self.common = QVBoxLayout(common)
+        self.common.setContentsMargins(0, 0, 0, 0)
+        self.common.setSpacing(8)
+        for section in sorted(sections, key=ORDER.index):
+            if not sections[section]:
+                continue
+            panel = PropPanel(section, open_=section in OPEN)
+            self._to_make[section] = partial(self._make, panel, sections[section], values, changed)
+            if section in OPEN:
+                self._to_make[section]()
+            else:  # a closed box has its rows once it is opened, or a filter looks through all of them
+                panel.toggle.toggled.connect(partial(self._opened, section))
+            self.common.addWidget(panel)
+        self._custom(self.common, values.get(OP.CUSTOM_KEY) or {})
+        self.places["DATA"].addWidget(common)
         self.filter.setText(state.get("filter", ""))
         self.filter.textChanged.connect(self._filtered)
         self.changed_btn.setChecked(bool(state.get("changed_only")))
         self.changed_btn.toggled.connect(self._filtered)
-        self.count.setText(f"{self.n_changed} changed" if self.n_changed else "All defaults")
-        self.show_tray(state.get("tray", "DATA") if state.get("tray") in self.tabs else "DATA")
-        self._filtered()
+        self.count.setText(f"{self.n_changed} changed" if self.n_changed else "")
+        self.shown = "DATA"
         sc = QShortcut(QKeySequence("/"), self, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         sc.activated.connect(lambda: (self.filter.setFocus(), self.filter.selectAll()))
 
@@ -292,25 +317,38 @@ class LensTrays(QWidget):
             make()
         return self._rows
 
-    def _make(self, tray, values: dict, changed: set) -> None:
-        """The rows of one tray."""
-        del self._to_make[tray.key]
-        page = self.pages.findChild(QWidget, f"lensTray_{tray.key}")
-        assert page is not None
-        lay = self._lay(page)
-        rows = self._rows[tray.key] = []
-        for section, props in tray.sections.items():
-            panel = PropPanel(section)
-            for p in props:
-                if p.key not in values:
-                    continue  # an edit on its way gave the name to another kind of thing: the panel is filled again after it
-                row = PropRow(p, values[p.key], p.key in changed, self.name, lambda k, v: self.on_set({k: v}))
-                panel.body_layout.addWidget(row)
-                rows.append(row)
-            lay.addWidget(panel)
-        if tray.key == "CUSTOM":
-            self._custom(lay, values.get(OP.CUSTOM_KEY) or {})
-        lay.addStretch(1)
+    def _opened(self, section: str, on: bool) -> None:
+        if on and section in self._to_make:
+            self._to_make[section]()
+
+    def _make(self, panel: PropPanel, props: list, values: dict, changed: set) -> None:
+        """The rows of one box every object has."""
+        del self._to_make[next(k for k, f in self._to_make.items() if f.args[0] is panel)]
+        for tray, p in props:
+            row = PropRow(p, values[p.key], p.key in changed, self.name, lambda k, v: self.on_set({k: v}))
+            panel.body_layout.addWidget(row)
+            self._rows[tray].append(row)
+        if any(p.key == "motion_path_range" for _t, p in props) and values["motion_path_range"] != "MANUAL":  # its Start and End count when set by hand
+            self.unused += [r for r in (x for t in self._rows.values() for x in t) if r.p.key in ("motion_path_start", "motion_path_end")]
+            for r in self.unused:
+                r.hide()
+
+    def fill(self, widgets: list[QWidget]) -> None:
+        """Put the object's own boxes on their tabs: on the one each is marked with, else on Object, above what every object has."""
+        above = 0
+        for w in widgets:
+            tab = w.property(TAB) or "DATA"
+            if tab == "DATA":
+                self.places[tab].insertWidget(above, w)
+                above += 1
+            else:
+                self.places[tab].addWidget(w)
+        for k, lay in self.places.items():
+            if k != "DATA" and not lay.count():
+                self.tabs.pop(k).hide()
+            lay.addStretch(1)
+        self.show_tray(self.state.get("tray", "DATA"), keep=False)
+        self._filtered()
 
     @staticmethod
     def _lay(page: QWidget) -> QVBoxLayout:
@@ -333,13 +371,11 @@ class LensTrays(QWidget):
         b.clicked.connect(lambda _=False, k=key: self.show_tray(k))
         self.tab_col.addWidget(b)
         self.tabs[key] = b
-        if key == "NODES":
-            self.tab_col.addStretch(1)
         return page
 
     def _custom(self, lay, custom: dict) -> None:
         """Custom properties: one row each (number or text) with a remove button, and an Add row."""
-        panel = PropPanel("Custom Properties")
+        panel = PropPanel("Custom Properties", open_=bool(custom))
         grid = QGridLayout()
         for i, (k, v) in enumerate(sorted(custom.items())):
             grid.addWidget(QLabel(k), i, 0)
@@ -378,13 +414,19 @@ class LensTrays(QWidget):
         self.on_tray = on_tray
         self.tab_bed.hide()
 
-    def show_tray(self, key: str) -> None:
-        self.state["tray"] = key
-        if key in self._to_make:
-            self._to_make[key]()
+    def show_tray(self, key: str, keep: bool = True) -> None:
+        """Show a tab; ``keep``: the next object opens on it too (one without that tab shows Object, and leaves the choice alone)."""
+        if keep:
+            self.state["tray"] = key
+        self.shown = key = key if key in self.tabs else "DATA"
         page = self.pages.findChild(QWidget, f"lensTray_{key}")
         if page is not None:
+            for i in range(self.pages.count()):  # as tall as the page that shows, not as the tallest: a short one was empty space below
+                w = self.pages.widget(i)
+                assert w is not None
+                w.setSizePolicy(w.sizePolicy().horizontalPolicy(), QSizePolicy.Policy.Preferred if w is page else QSizePolicy.Policy.Ignored)
             self.pages.setCurrentWidget(page)
+            self.pages.updateGeometry()
         for k, b in self.tabs.items():
             b.setChecked(k == key)
         if self.on_tray is not None:
@@ -398,30 +440,52 @@ class LensTrays(QWidget):
         self.state["filter"] = self.filter.text()
         only = self.changed_btn.isChecked()
         self.state["changed_only"] = only
-        hits: dict[str, int] = {}
-        for tray, rows in (self.rows if text or only else self._rows).items():  # with no filter all that is not made yet shows
-            n = 0
-            for r in rows:
-                show = (not text or text in r.words()) and (not only or r.changed)
-                r.setVisible(show)
-                n += show
-            hits[tray] = n
-            page = self.pages.findChild(QWidget, f"lensTray_{tray}")
-            for panel in page.findChildren(PropPanel) if page is not None else []:
-                inner = [w for w in panel.findChildren(PropRow)]
-                if inner:
-                    panel.setVisible(any(not w.isHidden() for w in inner))
+        common = 0
+        made = self.all_rows() if text or only else [r for rows in self._rows.values() for r in rows]
+        for r in made:
+            show = (not text or text in r.words()) and (not only or r.changed) and (r not in self.unused or bool(text or only))
+            r.setVisible(show)
+            common += show
+        for box in {b for r in made if (b := self._box_of(r)) is not None}:
+            box.setVisible(any(not r.isHidden() for r in box.findChildren(PropRow)))
+        hits = {k: self._filter_own(page, text, only) for k in self.tabs if (page := self.pages.findChild(QWidget, f"lensTray_{k}")) is not None}
+        hits["DATA"] += common if text or only else 0
         for k, b in self.tabs.items():
-            b.setEnabled(not (text or only) or hits.get(k, 1) > 0 or k == "DATA")
+            b.setEnabled(not (text or only) or hits[k] > 0 or k == "DATA")
         self.none.setText(f"No setting here is called “{self.filter.text().strip()}”. Clear the box to see them all" if text else
                           "Nothing here is changed from its default")
         self.none.setVisible(bool(text or only) and not any(hits.values()))
-        if (text or only) and hits.get(self.state.get("tray"), 0) == 0:
-            first = next((k for k in self.rows if hits.get(k)), None)
+        if (text or only) and hits[self.shown] == 0:
+            first = next((k for k in self.tabs if hits[k]), None)
             if first:
                 self.show_tray(first)
         if self.on_tray is not None:
             self.on_tray()
+
+    @staticmethod
+    def _box_of(row: QWidget) -> PropPanel | None:
+        w = row.parentWidget()
+        while w is not None and not isinstance(w, PropPanel):
+            w = w.parentWidget()
+        return w
+
+    def _filter_own(self, page: QWidget, text: str, only: bool) -> int:
+        """The object's own boxes on a tab (its solver's settings, Transform ...): the ones that hold a setting with the text in its name
+        stay. How many settings match."""
+        n = 0
+        for box in page.findChildren(PropPanel):
+            if box.findChild(PropRow) is not None:
+                continue
+            found = sum(text in lab.text().lower() for lab in box.findChildren(QLabel, "fieldLabel")) if text else 0
+            found += bool(text) and text in box.toggle.text().lower()
+            n += found if not box.inner else 0
+            if text and not found and not box.isHidden():
+                box.setProperty("filteredOut", True)
+                box.hide()
+            elif (found or not text) and box.property("filteredOut"):
+                box.setProperty("filteredOut", False)
+                box.show()
+        return 0 if only else n
 
     def trays_of(self, key: str) -> str | None:
         """Which tray holds a setting (the coverage test walks this)."""

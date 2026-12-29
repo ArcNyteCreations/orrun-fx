@@ -145,7 +145,7 @@ class HairCommands:
         return fr.to_strands(maker.b, st)
 
     def export_hair(self, node: str, path: str, start: int | None = None, end: int | None = None) -> dict:
-        """Write a node's fibres (Groom Hair, Fiber Solver...) to USD: round fibres as BasisCurves
+        """Write a node's fibres (Groom Hair, Hair Dynamics...) to USD: round fibres as BasisCurves
         with melanin per curve (Principled Hair), feathers and scales as ribbon meshes. path ends in .usda (or
         .usdc with usd-core). A still groom writes one frame; give start and end (frames) to write a simulated
         one as time samples."""

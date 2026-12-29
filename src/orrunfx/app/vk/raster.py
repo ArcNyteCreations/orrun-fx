@@ -318,6 +318,7 @@ class Raster:
                                    "clear_value": [float(v) for v in cl]} for c, cl in zip(colors, clears, strict=True)], **under})
         self._formats = (tuple(c.format for c in colors), depth.format if depth is not None else None)
         self._viewport = (0, 0, *self.size)
+        self.clip: tuple[int, int, int, int] | None = None  # (left, top, right, bottom) px that draws stay inside
         self.draws = 0
 
     def set_viewport(self, x0: int, w: int, y0: int = 0, h: int | None = None) -> None:
@@ -384,8 +385,8 @@ class Raster:
         self.rp.set_render_state({"viewports": [spy.Viewport({"x": float(x0), "y": float(y0), "width": float(w),
                                                               "height": float(h), "min_depth": 0.0,
                                                               "max_depth": 1.0})],
-                                  "scissor_rects": [spy.ScissorRect({"min_x": x0, "min_y": y0, "max_x": x0 + w,
-                                                                     "max_y": y0 + h})]})
+                                  "scissor_rects": [spy.ScissorRect(dict(zip(("min_x", "min_y", "max_x", "max_y"),
+                                                                             self.clip or (x0, y0, x0 + w, y0 + h), strict=True)))]})
         if parts is None:
             self.rp.draw({"vertex_count": int(count)})
             self.draws += 1
@@ -608,12 +609,12 @@ class Raster:
 
     def field(self, live, *, base, pixel: float, mode: int = 0, line=(1.0, 1.0, 1.0), alpha: float = 1.0,
               edge_alpha: float = 0.35, grid_step: float = 1.0, state: State = OPAQUE, ortho_dir=None,
-              look=None, paint: bool = True, places=None) -> None:
+              look=None, paint: bool = True, places=None, own=None) -> None:
         """Trace ``live`` (field_store.LiveField) over its box: mode 0 Solid, 1 Wire, 2 X-ray, 3 Lit (HDR, the film
         block's light), 4 depth only (``ortho_dir``: parallel rays, the shadow map). ``look`` (Lit): (roughness,
         mottle scale m, mottle amount, second colour[, snow (F0, micro depth m, glints per m^2, micro scale m),
         wrap rgb]) of the surface's own material; None: the film's roughness. Textures read through the store's rest
-        offsets (MPM) where it has them. ``places``: the (4, 4) turns and moves it stands at, all of them one draw. The field's paint shows in Solid and Lit (a picture's own textures in Lit only)."""
+        offsets (MPM) where it has them. ``own`` (Lit): (roughness, metalness) of the object's material. ``places``: the (4, 4) turns and moves it stands at, all of them one draw. The field's paint shows in Solid and Lit (a picture's own textures in Lit only)."""
         places = [np.eye(4)] if places is None else places
         if self._noted((live.packed,), np.asarray(places, np.float32).tobytes()):
             return
@@ -641,7 +642,7 @@ class Raster:
              "origin": spy.float4(*pk["origin"], float(pk["cell"])), "lo": spy.float4(*live.lo, float(pk["band"])),
              "hi": spy.float4(*live.hi, float(pk["lip"])), "line_col": spy.float4(*line[:3], float(edge_alpha)),
              "pixel": float(pixel), "mode": int(mode), "has_edges": int(bool(pk["edges"])), "alpha": float(alpha),
-             "grid_step": float(grid_step), "ortho": int(ortho_dir is not None), "pad": spy.float2(0, 0),
+             "grid_step": float(grid_step), "ortho": int(ortho_dir is not None), "own": spy.float2(*(own or (-1.0, 0.0))),
              "ortho_dir": spy.float4(*_f4(ortho_dir if ortho_dir is not None else (0, 0, 1))),
              "look": spy.float4(*((float(look[0]), float(look[1]), float(look[2]), 0.0) if look else (-1.0, 0, 0, 0))),
              "look2": spy.float4(*((*map(float, look[3][:3]), 0.0) if look else (0.0, 0.0, 0.0, 0.0))),

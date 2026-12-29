@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Every kind of object has its settings in one order: where it is, what it looks like, then its own (judges, 2026-12-24).
-A shape's size is part of where it is: it comes right under Transform (round 3, docs/plans/six-fixes.md)."""
+"""Every kind of object has its settings on the same tabs in one order, as in Blender: where it is, what it hangs on and where it shows
+on Object, then Physics and Material (grouping judge, 2026-12-29)."""
 
 import os
 
@@ -36,7 +36,7 @@ SQUARE = [{"name": "p", "outline": [[0, 0], [1, 0], [1, 1], [0, 1]], "position":
     ("metal_sheet", {}),
     ("garment", {"panels": SQUARE}),
 ])
-def test_place_then_look_then_the_rest(w, kind, args):
+def test_the_same_tabs_and_order_for_every_kind(w, kind, args):
     def rest():
         calm = [0]
 
@@ -58,12 +58,25 @@ def test_place_then_look_then_the_rest(w, kind, args):
         w.select("thing")
     rest()
     room = w._params_scroll.widget()
-    panels = [p for p in room.findChildren(PropPanel) if p.isVisible()]
-    titles = [p.toggle.text().capitalize() for p in sorted(panels, key=lambda p: p.mapTo(room, p.rect().topLeft()).y())]
+    trays = w.object_tabs if kind == "shape" else w.lens_trays
+
+    def titles(tab):
+        trays.show_tray(tab)
+        w.app.processEvents()
+        panels = [p for p in room.findChildren(PropPanel) if p.isVisible() and not p.inner]
+        return [p.toggle.text() for p in sorted(panels, key=lambda p: p.mapTo(room, p.rect().topLeft()).y())]
+
+    tabs = list(trays.tabs)
+    assert [t for t in tabs if t in ("DATA", "PHYSICS", "MATERIAL")] == ["DATA", "PHYSICS", "MATERIAL"]
+    on = {t: titles(t) for t in tabs}
+    order = ["Transform", "Relations", "Visibility"]
     if kind == "garment":  # a cloth is placed by its panels
-        assert titles[:2] == ["Material", "Fabric"], titles
-    else:
-        first = ["Transform", "Sphere", "Material"] if kind == "shape" else ["Transform", "Material"]
-        assert titles[: len(first)] == first, titles
+        order = order[1:]
+        assert "Fabric" in on["PHYSICS"], on
+    assert [t for t in on["DATA"] if t in order] == order and on["DATA"][0] == order[0] or kind == "garment", on
+    assert "Material" in on["MATERIAL"] and not set(on["DATA"]) & set(on["PHYSICS"]), on
+    trays.show_tray("DATA")
+    w.app.processEvents()
+    if kind != "garment":
         said = [lab.text() for lab in room.findChildren(QLabel) if lab.isVisible()]
         assert "Location X" in said and not any(s.startswith("Position") for s in said)

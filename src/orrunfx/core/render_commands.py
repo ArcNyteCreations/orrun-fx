@@ -241,7 +241,8 @@ class RenderCommands:
             raise CommandError(str(e)) from None
         if new == self.scene.render:  # OK with nothing changed: no undo step
             return self.get_render_settings()
-        self._checkpoint("render settings")
+        named = {k: o for k, o in {**RO.FIELDS, **RO.OPTIONS}.items() if k in values}
+        self._checkpoint(next(iter(named.values())).spec.label if len(named) == 1 == len(values) else "render settings")
         if new.camera != self.scene.render.camera:  # a camera set by hand, or none: the old one's keys go with it
             from .render_camera import without
 

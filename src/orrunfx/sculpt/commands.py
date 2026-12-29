@@ -271,7 +271,7 @@ class SculptCommands:
         ``points`` in the view's NDC (-1..1), ``matrix`` the view's 4x4 world-to-clip matrix (rows first). ``mode``:
         cut (remove what is inside, through the whole field), add (join a slab ``depth`` thick, centred on the
         field), intersect (keep only what is inside); a line always cuts away the side to its left (Line Project).
-        The gesture becomes a Field Outline (or Field Half Space) node and a Field Boolean after ``node``; the next
+        The gesture becomes a Outline (or Half Space) node and a Boolean after ``node``; the next
         sculpt stroke starts a new layer above it, so the trim keeps its place in the history."""
         from ..fields.commands import _insert_after
         from . import ops as OP

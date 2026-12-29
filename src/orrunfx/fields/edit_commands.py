@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Edit mode commands (M1, MCP group ``edit``): pick and select named features, add ops to a Field Edit node,
-repair red ops, key an op on the Timeline, expand and collapse Field Edit nodes. Stage's Edit mode calls the same
+"""Edit mode commands (M1, MCP group ``edit``): pick and select named features, add ops to a Edit Shape node,
+repair red ops, key an op on the Timeline, expand and collapse Edit Shape nodes. Stage's Edit mode calls the same
 commands, so everything a person does by hand an agent can do and undo. Each change is one undo step.
 """
 
@@ -74,18 +74,24 @@ class FieldEditCommands:
             raise _err(f"node {node!r} does not output a field (or cannot cook)")
         return settled(f)
 
-    def edit_step(self, node: str) -> str | None:
-        """The Field Edit node that holds what Edit mode does to ``node``: itself, or the one under its transform steps."""
+    def edit_step(self, node: str, takes_more: bool = False) -> str | None:
+        """The Edit Shape node that holds what Edit mode did to ``node``: itself, or the one under its transform steps and
+        booleans. ``takes_more``: the one the next edit goes into, which a boolean after it ends (that edit gets a node of its own)."""
         g = self.scene.graph
-        while node in g["nodes"] and g["nodes"][node]["type"] == "field_transform":
-            node = next((lk["from"] for lk in g["links"] if lk["to"] == node and lk["in"] == "field"), "")
+        while (way := {"field_transform": "field", "field_boolean": None if takes_more else "a"}.get(g["nodes"].get(node, {}).get("type", ""))):
+            node = next((lk["from"] for lk in g["links"] if lk["to"] == node and lk["in"] == way), "")
         return node if g["nodes"].get(node, {}).get("type") == "field_edit" else None
 
     def edit_scale(self, node: str, frame: float = 0.0) -> float:
-        """How much bigger ``node`` stands in the scene than its Field Edit node makes it."""
-        k = 1.0
-        while (got := self._under(node, frame)) is not None:
-            node, k = got[0], k * got[1][2]
+        """How much bigger ``node`` stands in the scene than its Edit Shape node makes it."""
+        g, k = self.scene.graph, 1.0
+        while node:
+            if (got := self._under(node, frame)) is not None:
+                node, k = got[0], k * got[1][2]
+            elif g["nodes"].get(node, {}).get("type") == "field_boolean":
+                node = next((lk["from"] for lk in g["links"] if lk["to"] == node and lk["in"] == "a"), "")
+            else:
+                break
         return k
 
     def _under(self, node: str, frame: float) -> tuple[str, tuple] | None:
@@ -163,7 +169,7 @@ class FieldEditCommands:
         """Field health of ``node``: volume, surface area and how true its distance is (|grad| near the surface:
         max, mean, share within 5 % of 1, and the Lipschitz excess, which must stay at most 0.05 so tracing never
         steps through the surface). ``cell`` is the sampling grid (0: the part's size / 96). Fix a poor one with
-        Field Filter: redistance."""
+        Fillet Edges: redistance."""
         from .filters import measure
 
         f = self._edit_field(node, frame)
@@ -212,8 +218,8 @@ class FieldEditCommands:
     # -- poly cages (M2) ------------------------------------------------------------------------------------
     def field_to_cage(self, node: str, faces: int = 300, levels: int = 3) -> dict:
         """Convert to Cage: a poly cage of about ``faces`` faces made from ``node``'s field and fitted to it, so the
-        shape stays the same but every face, edge and corner can be box-modelled by hand. Adds Field Quad Remesh
-        (the clean quads, sharp edges kept as creases) and Field Cage after the node; wires that left it now leave
+        shape stays the same but every face, edge and corner can be box-modelled by hand. Adds Quad Remesh
+        (the clean quads, sharp edges kept as creases) and Cage after the node; wires that left it now leave
         the cage. One undo step."""
         if node not in self.scene.graph["nodes"]:
             raise _err(f"no node {node!r}")
@@ -240,13 +246,13 @@ class FieldEditCommands:
         f = self.field(out["cage"])
         if f is None:
             self.undo()
-            raise _err(f"{node} could not be made into a cage (see the Field Cage node's message)")
+            raise _err(f"{node} could not be made into a cage (see the Cage node's message)")
         c = f.recipe().nodes[out["cage"]]["cage"]
         out.update(faces=len(c["faces"]), creases=len(c["creases"]))
         return out
 
     def field_cage_import(self, path: str, name: str = "", scale: float = 1.0, levels: int = 3) -> dict:
-        """Bring a low-poly mesh (an OBJ file: Blender's box-modelling cages, game meshes) in as a Field Cage node
+        """Bring a low-poly mesh (an OBJ file: Blender's box-modelling cages, game meshes) in as a Cage node
         holding the cage: n-gons kept, points welded, faces named after the OBJ's groups (``g``/``o``), every edge
         smooth (OBJ carries no creases: set them with Shift+E or the crease op). A dense mesh (over 20,000 faces) is refused: it belongs
         in a mesh field, not a cage. ``scale`` turns the file's units into metres. One undo step."""
@@ -289,7 +295,7 @@ class FieldEditCommands:
 
     def field_export(self, node: str, path: str, faces: int = 5000, size: int = 2048, formats: list | None = None,
                      frame: float = 0.0, seams: list | None = None) -> dict:
-        """Export ``node``'s field as a textured mesh: clean quads with UVs (Field Quad Remesh's F6 remesher) and the
+        """Export ``node``'s field as a textured mesh: clean quads with UVs (Quad Remesh's F6 remesher) and the
         surface tiles baked onto them as texture maps (base colour + opacity, ORM, normal, emission, coat weight,
         height), written as glTF 2.0 (KHR_materials_*), OpenUSD and MaterialX OpenPBR. ``path``: a folder, or a file
         whose stem names the files (``prop.gltf``). A field that is not an import with tiles exports its shape with
@@ -348,7 +354,7 @@ class FieldEditCommands:
         return res_out
 
     def field_import(self, path: str, name: str = "", scale: float = 1.0, detail: float = 0.75) -> dict:
-        """Bring a textured prop in as a Field Import node and show it: a glTF, USD, Alembic or FBX file (base
+        """Bring a textured prop in as a Import Model node and show it: a glTF, USD, Alembic or FBX file (base
         colour, metal + roughness and normal maps come along) or a saved brick store folder. The prop is baked into
         bricks with surface tiles now (minutes for a big prop, then cached), which Rendered shades with.
         ``scale`` turns the file's units into metres; ``detail`` is tile texels per texture texel. ``repaired`` in the
@@ -484,11 +490,11 @@ class FieldEditCommands:
         return node if g["nodes"][node]["type"] == "field_edit" else None
 
     def field_edit_ops(self, node: str, frame: float = 0.0) -> dict:
-        """The ops of Field Edit node ``node`` with each one's state now: ok, moved (its feature was renamed
+        """The ops of Edit Shape node ``node`` with each one's state now: ok, moved (its feature was renamed
         upstream; the same place was used), red (with the reason), blocked (by a red op that made its shape), off,
         or rolled back. Also the counts and the node's one-line story."""
         if self._edit_node(node) is None:
-            raise _err(f"{node!r} is not a Field Edit node")
+            raise _err(f"{node!r} is not a Edit Shape node")
         p = self.scene.graph["nodes"][node]["params"]
         ops = ED.parse(p.get("ops", "[]"))
         f = self.field(node, frame=float(frame))
@@ -513,7 +519,7 @@ class FieldEditCommands:
         ``at`` centre/first/last/[x,y,z] instead of a position; a part: by distance ``value``), dissolve (faces, edges or corners), spin
         (a face, ``value`` degrees, ``steps``, ``axis``, ``pivot``), crease (edges, weight 0-1), cage (turn a part
         into a clean poly cage: opt-in). An op a primitive can't express is refused ("Convert to Cage first"); the
-        cage is never made by itself (``promoted`` stays empty). Ops go into the Field Edit node ``node`` or a new one placed after it;
+        cage is never made by itself (``promoted`` stays empty). Ops go into the Edit Shape node ``node`` or a new one placed after it;
         ``at`` inserts at that position (0 = first). Moving a face that an extrude or inset made changes that op's
         depth instead of adding one. An op that can't apply now is refused with the reason. ``target`` may be a
         list of names: one op each, all in one undo step (``ids`` in the result); on a cage the region ops (move,
@@ -602,7 +608,7 @@ class FieldEditCommands:
         want = [ft.owner for ft, rw in zip(feats, rep0, strict=False) if rw.get("needs_cage")]
         if want:  # the poly cage is opt-in (free-form shapes): never made behind the user's back
             why = next(rw.get("reason", "") for rw in rep0 if rw.get("needs_cage"))
-            how = ("Convert to Cage first (Alt+E 3, or the search palette) to edit it free-form"
+            how = ("Use Mesh > Convert to Cage first"
                    if r0.nodes.get(want[0], {}).get("kind") in _promotable() else "this shape can't be made into a cage")
             raise _err(f"{why}. {how}")
         promote: list[str] = []
@@ -650,7 +656,8 @@ class FieldEditCommands:
             out.update(node=host, index=first, id=news[0]["id"], ids=[n["id"] for n in news],
                        promoted=list(promote))  # fmt: skip
 
-        label = f"{op} {targets[0]}" if len(targets) == 1 else f"{op} {len(targets)} {feats[0].kind}s"
+        kind = {"corner": "vertex"}.get(feats[0].kind, feats[0].kind)
+        label = f"{op} {kind if kind != 'part' else targets[0]}" if len(targets) == 1 else f"{op} {len(targets)} {'vertices' if kind == 'vertex' else kind + 's'}"
         if promote:
             label += f" ({', '.join(promote)} now a cage)"
         self._edit(label, change)
@@ -678,11 +685,11 @@ class FieldEditCommands:
         return out
 
     def field_edit_set(self, node: str, index: int, changes: dict, frame: float = 0.0) -> dict:
-        """Change op ``index`` of Field Edit node ``node``: its ``value``, ``thickness``, ``profile``,
+        """Change op ``index`` of Edit Shape node ``node``: its ``value``, ``thickness``, ``profile``,
         ``segments``, ``shape``, ``count``, ``slide`` (Edge Slide on a loop cut), ``pivot`` or ``target``
         (rebind by hand). One undo step; refused if the op would turn red."""
         if self._edit_node(node) is None:
-            raise _err(f"{node!r} is not a Field Edit node")
+            raise _err(f"{node!r} is not a Edit Shape node")
         if not isinstance(changes, dict) or not changes:
             raise _err("changes must be an object such as {\"value\": 0.02}")
         allowed = {"value", "thickness", "profile", "segments", "shape", "count", "slide", "pivot", "target", "with",
@@ -711,14 +718,14 @@ class FieldEditCommands:
         return {"node": node, "index": i, "op": op, "row": row}
 
     def field_edit_repair(self, node: str, index: int, action: str, to: int = 0, frame: float = 0.0) -> dict:
-        """Fix a red op (or any op) of Field Edit node ``node``: ``rebind`` aims it at the nearest feature of
+        """Fix a red op (or any op) of Edit Shape node ``node``: ``rebind`` aims it at the nearest feature of
         the same kind to where it was made; ``disable`` / ``enable``; ``move`` it to position ``to``;
         ``remove`` it; ``rollback`` applies only the ops before ``index`` (the rollback bar), ``clear_rollback``
         applies them all again. One undo step."""
         from .model import FieldError
 
         if self._edit_node(node) is None:
-            raise _err(f"{node!r} is not a Field Edit node")
+            raise _err(f"{node!r} is not a Edit Shape node")
         if action not in REPAIRS:
             raise _err(f"action must be one of {', '.join(REPAIRS)}")
         p = self.scene.graph["nodes"][node]["params"]
@@ -789,7 +796,7 @@ class FieldEditCommands:
         """Key op ``index``'s value at ``frame`` (the Timeline shows it like any key; between keys the value
         is linear, past the ends held). ``value`` defaults to the op's value now; ``remove`` deletes that key."""
         if self._edit_node(node) is None:
-            raise _err(f"{node!r} is not a Field Edit node")
+            raise _err(f"{node!r} is not a Edit Shape node")
         if isinstance(frame, bool) or not isinstance(frame, (int, float)) or not np.isfinite(frame):
             raise _err("frame must be a number")
         ops = ED.parse(self.scene.graph["nodes"][node]["params"].get("ops", "[]"))
@@ -815,10 +822,10 @@ class FieldEditCommands:
         return {"node": node, "index": i, "keys": keys}
 
     def field_edit_expand(self, node: str) -> dict:
-        """Turn Field Edit node ``node`` into one Field Edit node per op, in a chain (the graph tells each step
+        """Turn Edit Shape node ``node`` into one Edit Shape node per op, in a chain (the graph tells each step
         apart); collapse puts them back. Shapes the ops made keep their names, so nothing changes in the result."""
         if self._edit_node(node) is None:
-            raise _err(f"{node!r} is not a Field Edit node")
+            raise _err(f"{node!r} is not a Edit Shape node")
         p = self.scene.graph["nodes"][node]["params"]
         ops = ED.parse(p.get("ops", "[]"))
         if len(ops) < 2:
@@ -848,10 +855,10 @@ class FieldEditCommands:
         return {"nodes": [node, *made]}
 
     def field_edit_collapse(self, node: str) -> dict:
-        """Join the chain of Field Edit nodes ``node`` is in (each feeding only the next) back into one."""
+        """Join the chain of Edit Shape nodes ``node`` is in (each feeding only the next) back into one."""
         g0 = self.scene.graph
         if self._edit_node(node) is None:
-            raise _err(f"{node!r} is not a Field Edit node")
+            raise _err(f"{node!r} is not a Edit Shape node")
 
         def single_in(n):
             ls = [lk for lk in g0["links"] if lk["to"] == n and lk["in"] == "field"]
@@ -871,7 +878,7 @@ class FieldEditCommands:
         while is_edit(single_out(chain[-1])) and single_in(single_out(chain[-1])) == chain[-1]:
             chain.append(single_out(chain[-1]))
         if len(chain) < 2:
-            raise _err(f"{node} has no Field Edit node right before or after it to collapse with")
+            raise _err(f"{node} has no Edit Shape node right before or after it to collapse with")
         barred = [n for n in chain if int(g0["nodes"][n]["params"].get("rollback", -1)) >= 0]
         if barred:
             raise _err(f"{', '.join(barred)} {'has' if len(barred) == 1 else 'have'} a rollback bar: clear it first")
@@ -892,7 +899,7 @@ class FieldEditCommands:
             if disp:
                 g.data["display"] = head
 
-        self._edit(f"collapse {len(chain)} Field Edit nodes", change)
+        self._edit(f"collapse {len(chain)} Edit Shape nodes", change)
         return {"node": head, "ops": len(ops), "removed": chain[1:]}
 
     # -- helpers --------------------------------------------------------------------------------------------
@@ -959,7 +966,7 @@ def _new_id(host: str, ops: list) -> str:
 
 
 def _fillet_at(graph: dict, node: str, edge: str) -> float:
-    """The radius of a bevel op on that edge in the Field Edit node ``node`` (0 if none)."""
+    """The radius of a bevel op on that edge in the Edit Shape node ``node`` (0 if none)."""
     n = graph["nodes"].get(node) or {}
     if n.get("type") != "field_edit":
         return 0.0

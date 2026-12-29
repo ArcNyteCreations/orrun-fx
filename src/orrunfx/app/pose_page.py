@@ -37,6 +37,7 @@ from .rig_controls import side_token
 from .slider_field import NumberBox
 from .widgets import box_up, section_head
 from .theme import TOKENS
+from .widgets import RealSpinBox
 
 HAND_WORDS = {"thumb": "Thumb", "index": "Index", "middle": "Middle", "ring": "Ring", "pinky": "Little"}
 LIMIT_WORDS = {"warn": ("Warn", "Past what this body can do, the control turns red; the pose stays as you made it"),
@@ -200,8 +201,8 @@ class PosePage(QWidget):
         self.lay = QVBoxLayout(page)
         self.lay.setContentsMargins(0, 4, 4, 8)
         self.lay.setSpacing(8)
+        self.who.setVisible(name is not None)  # (the panel's own title already says Pose)
         if name is None:
-            self.who.setText("Pose")
             self.lay.addWidget(_faint("Select a character to pose it. Every joint gets a control on the body: drag it, or pick it and turn its rings."))
             self.lay.addWidget(_button("Add Person", "The Person page: make someone to pose", lambda: self.win.show_person(True)))
         else:
@@ -481,7 +482,7 @@ class PosePage(QWidget):
         self._row(shape, colour, size, stretch=False)
 
     def _number(self, name: str, tip: str, done) -> QDoubleSpinBox:
-        b = QDoubleSpinBox()
+        b = RealSpinBox()
         b.setObjectName(name)
         b.setToolTip(tip)
         b.setAccessibleName(tip)

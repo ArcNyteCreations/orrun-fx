@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
     QColorDialog,
     QDialog,
     QDialogButtonBox,
-    QDoubleSpinBox,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
@@ -29,6 +28,7 @@ from PySide6.QtWidgets import (
 from ..icons import icon
 from ..theme import TOKENS
 from .paint import colour, paint_panel, round_path
+from ..widgets import RealSpinBox
 
 HEAD = 38  # px of the title row
 EDGE = 7  # px at the border that resize the window
@@ -336,7 +336,7 @@ class NumberBox(StageDialog):
         lab = QLabel(label)
         lab.setObjectName("fieldLabel")
         lay.addWidget(lab)
-        self.edit = QDoubleSpinBox()
+        self.edit = RealSpinBox()
         self.edit.setDecimals(decimals)
         self.edit.setRange(lo, hi)
         self.edit.setSingleStep(step if step is not None else 10.0 ** -min(decimals, 1))

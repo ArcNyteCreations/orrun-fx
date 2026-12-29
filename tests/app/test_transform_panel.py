@@ -181,8 +181,8 @@ def test_the_render_panel_starts_a_render_and_says_where_it_went(app, win, monke
     app.processEvents()
     began = []
     monkeypatch.setattr(w._final(), "start", lambda frames=None: began.append(w.engine.scene.render.width) or True)
-    p.form.rows["width"].editor.setValue(640)
-    p.form.rows["width"].editor.editingFinished.emit()  # as Return or the click on Render does
+    p.output_form.rows["width"].editor.setValue(640)
+    p.output_form.rows["width"].editor.editingFinished.emit()  # as Return or the click on Render does
     p.box.image.click()
     assert began == [640]
     w._final().jobs, w._final().spp = [{"frame": 1}, {"frame": 2}], 10
@@ -280,7 +280,7 @@ def test_a_new_panel_is_drawn_whole_at_once(app, win):
     w.add_shape("field_box")
     settle(app, w)
     w._fill_props()  # no event loop in between: the app is busy
-    assert w._look_widgets["roughness"].isVisible() and w.params.height() > 300
+    assert w._lens_spins[(w.ops.current()[0], "location", "x")].isVisible() and w.params.height() > 300  # (Roughness is on the Material tab)
 
 
 def test_a_click_in_adds_first_submenu_adds_the_shape(app, win):

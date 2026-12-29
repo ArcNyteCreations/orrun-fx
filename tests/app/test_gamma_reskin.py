@@ -57,13 +57,13 @@ def test_strip_keeps_colours_fonts_and_spacing():
 
 def test_menu_is_a_gray_bed_with_32px_rows(gamma):
     m = QMenu()
-    m.addAction("Save Viewport Image...\tF12")
+    m.addAction("Render Viewport Preview...\tF12")
     m.addSeparator()
-    m.addAction("Render Flipbook...")
+    m.addAction("Render Playblast...")
     st = gamma.style()
     opt = QStyleOptionMenuItem()
     opt.initFrom(m)
-    opt.text = "Save Viewport Image...\tF12"
+    opt.text = "Render Viewport Preview...\tF12"
     opt.menuItemType = QStyleOptionMenuItem.MenuItemType.Normal
     size = st.sizeFromContents(QStyle.ContentsType.CT_MenuItem, opt, QSize(120, 20), m)
     assert size.height() >= T.MIN_TARGET  # every row is a click target

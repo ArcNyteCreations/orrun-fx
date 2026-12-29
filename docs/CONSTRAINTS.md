@@ -11,6 +11,14 @@ sidebar's Constraints lists what an object has. They work from top to bottom, af
 
 | Constraint | What it does |
 | --- | --- |
+| Copy Location | sits where the target is, on the axes picked; Offset adds its own place |
+| Copy Rotation | turns as the target does, on the axes picked |
+| Copy Scale | is as large as the target; Power squares or turns it round, Offset multiplies its own size |
+| Copy Transforms | sits, turns and grows as the target does |
+| Limit Distance | stays within a distance of the target, outside it, or always that far |
+| Limit Location, Limit Rotation | goes and turns no further than its limits, in world space |
+| Limit Scale | grows and shrinks no further than its limits |
+| Floor | stays on one side of the target's level |
 | Track To | points an axis at the target and stays upright |
 | Damped Track | the shortest turn to the target |
 | Locked Track | turns only about one axis, as a turret does |

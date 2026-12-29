@@ -93,7 +93,7 @@ class EffectCommands:
             raise CommandError("most is a whole number from 1 to 64")
         found = self._look_for_hits(of, against, seconds, least_speed, again)
         if not found:
-            raise CommandError(f"no hit at {least_speed:g} m/s or faster in the first {seconds:g} seconds")
+            raise CommandError(f"nothing hits anything at {least_speed:g} m/s or faster in the first {seconds:g} seconds")
         if kind == "sparks":
             own = {"of": of, "against": against, "seconds": float(seconds), "least_speed": float(least_speed), "again": float(again)}
             got = add_recipe(self, sparks_at_hits(H.to_text(found), own, 1.0), name or "sparks", "Sparks at hits")

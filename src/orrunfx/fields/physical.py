@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Field models into simulation objects (docs/FIELD_MODELING.md, F3).
 
-Every part tagged by a Field Material node becomes one breakable: its own closed mesh, its real material,
+Every part tagged by a Physical Material node becomes one breakable: its own closed mesh, its real material,
 and for wood its grain direction in world space. Parts that overlap are settled by stiffness: the stiffer
 material keeps the overlap (a steel tang carves its slot in an oak handle), so parts never interpenetrate.
 Parts that touch are joined.
@@ -167,6 +167,57 @@ def mid_surface(pf: FieldModel, V: np.ndarray, spacing: float):
     return pts[used], remap[tris], float(np.median(thick[has])), vt
 
 
+def _two_sided(V: np.ndarray, T: np.ndarray, cell: float) -> tuple[np.ndarray, np.ndarray]:
+    """The surface with every edge between exactly two triangles. Where a sharp edge runs slantwise through the cells the mesh
+    can touch itself along an edge that then has four: each pair with solid between them gets a middle corner of its own there."""
+    e = np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1)
+    key, times = np.unique(e[:, 0] * len(V) + e[:, 1], return_counts=True)
+    bad = key[times == 4]
+    if not len(bad) or len(bad) > 4000 or (times % 2).any():
+        return V, T
+    P, F = [np.asarray(V, float)], np.array(T, np.int64)
+    n = len(V)
+    for a, b in zip((bad // len(V)).tolist(), (bad % len(V)).tolist(), strict=True):
+        at = np.flatnonzero((F == a).any(1) & (F == b).any(1))
+        along = P[0][b] - P[0][a]
+        along = along / max(float(np.linalg.norm(along)), 1e-30)
+        side = np.cross(along, np.eye(3)[int(np.argmin(np.abs(along)))])
+        side /= np.linalg.norm(side)
+        up = np.cross(along, side)
+        ahead, back = [], []  # the triangles that run from a to b, and from b to a: (angle about the edge, row, third corner)
+        for r in at.tolist():
+            f = F[r].tolist()
+            c = next(x for x in f if x not in (a, b))
+            d = (P[0][c] if c < len(P[0]) else P[c - len(P[0]) + 1]) - P[0][a]
+            (ahead if f[(f.index(a) + 1) % 3] == b else back).append((float(np.arctan2(d @ up, d @ side)), r, c))
+        if len(ahead) != 2 or len(back) != 2:
+            continue
+        new = []
+        for t0, r0, c0 in back:  # the solid lies from it, turning on, to the next one that runs the other way
+            t1, r1, c1 = min(ahead, key=lambda x: (x[0] - t0) % (2 * np.pi))
+            ahead.remove((t1, r1, c1))
+            third = [P[0][c] if c < len(P[0]) else P[c - len(P[0]) + 1] for c in (c0, c1)]
+            middle = 0.5 * (P[0][a] + P[0][b])
+            P.append(middle + 1e-3 * (0.5 * (third[0] + third[1]) - middle))
+            F[r0], F[r1] = (b, n, c0), (a, n, c1)
+            new += [(n, a, c0), (n, b, c1)]
+            n += 1
+        F = np.concatenate([F, np.array(new, np.int64)])
+    return np.concatenate([P[0], np.array(P[1:]).reshape(-1, 3)]), F
+
+
+def _with_area(V: np.ndarray, T: np.ndarray, cell: float) -> np.ndarray:
+    """``V`` with the corners of triangles that came out as a line or a point moved a hundred thousandth of a cell, which gives
+    them an area: along the flat sides of a turned box a few always do, however fine the cells."""
+    P = np.array(V, float)
+    a, b, c = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+    flat = np.linalg.norm(np.cross(b - a, c - a), axis=1) < (1e-6 * cell) * cell
+    if flat.any():
+        at = np.unique(T[flat])
+        P[at] += np.random.default_rng(0).uniform(-1e-5, 1e-5, (len(at), 3)) * cell
+    return P
+
+
 def to_physical(f: FieldModel, *, prefix: str = "", resolution: int = 80, pieces: int = 24,
                 joint: str = "fixed", joint_strength: float = 0.0) -> PhysicalModel:
     """Breakables (one per tagged part) and joints between parts that touch. ``pieces`` is for parts that break
@@ -178,7 +229,7 @@ def to_physical(f: FieldModel, *, prefix: str = "", resolution: int = 80, pieces
 
     tags = f.tags
     if not tags:
-        raise FieldError("the field has no parts: wire its pieces through Field Material nodes first")
+        raise FieldError("the field has no parts: wire its pieces through Physical Material nodes first")
     out = PhysicalModel()
     fields: dict[str, FieldModel] = {}
     cells: dict[str, float] = {}
@@ -202,6 +253,8 @@ def to_physical(f: FieldModel, *, prefix: str = "", resolution: int = 80, pieces
             continue
         if "bar" not in t:
             T = split_quads(Q, V, normals=N)
+            V, T = _two_sided(V, T, cell)
+            V = _with_area(V, T, cell)
         mat = structural(t["material"])
         centre = V.mean(0)
         ext = np.ptp((V - centre) @ np.linalg.svd(V - centre, full_matrices=False)[2].T, axis=0)

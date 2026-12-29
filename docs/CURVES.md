@@ -1,4 +1,4 @@
-# Curves: Field Splines, sweeps and Curve mode
+# Curves: Splines, sweeps and Curve mode
 
 Built in the modeling build (docs/plans/modeling-build.md, part C). Code: `src/orrunfx/fields/curves.py` (control
 points, handles, evaluation, edits), `fields/core/sweep.py` (the swept distance field),
@@ -6,7 +6,7 @@ points, handles, evaluation, edits), `fields/core/sweep.py` (the swept distance 
 docs/plans/modeling-round-two.md): `fields/core/nurbs.py`, `core/nurbs_nodes.py`, `fields/nurbs_surface.py`. Tests:
 `tests/unified/test_field_splines.py`, `tests/unified/test_nurbs.py`, `tests/app/test_modeling_modes.py`.
 
-## Field Spline
+## Spline
 
 A curve of control points, each with a position, left and right handles (auto, vector, aligned or free), a radius
 and a tilt. `type` bezier (de Casteljau), poly or nurbs; `cyclic` closes it; `resolution` samples per segment. It is swept
@@ -21,11 +21,11 @@ follow the same curve. Nine points with weights 1 and sqrt(1/2) make an exact ci
 shape is kept exactly (and the knots become custom); adding or deleting a point goes back to endpoint knots. A closed
 NURBS curve has to be opened before it can be subdivided.
 
-The older **Field Curve** node (tubes along geometry lines) is unchanged.
+The older **Curve to Tube** node (tubes along geometry lines) is unchanged.
 
-**Field Curve Deform** bends a field along a Field Spline (or a polyline field): the field's X axis follows the curve.
+**Curve Deform** bends a field along a Spline (or a polyline field): the field's X axis follows the curve.
 
-## Field NURBS Surface
+## NURBS Surface
 
 A `shape` (sheet, tube, sphere, torus, or custom: its own `net` of points and weights) with a `thickness`; a surface that
 closes on itself can be solid (thickness 0). The distance is to the surface itself, by Newton steps to its closest
@@ -36,7 +36,7 @@ and STEP, IGES or 3DM files.
 
 ## Curve mode
 
-On the mode row (Object, Edit, Sculpt, Rig, Curve, Retopo). With a Field Spline shown, Curve mode edits it; with any
+On the mode row (Object, Edit, Sculpt, Rig, Curve, Retopo). With a Spline shown, Curve mode edits it; with any
 other field shown, two clicks start a new curve on that field's surface (or on the plane facing the view).
 
 | Input | Does |
@@ -54,7 +54,7 @@ other field shown, two clicks start a new curve on that field's surface (or on t
 | A | pick all or none |
 | Tab | back to Object mode |
 
-With a **Field NURBS Surface** shown, Curve mode edits its control net: drag a point, W and Shift+W for its weight, S
+With a **NURBS Surface** shown, Curve mode edits its control net: drag a point, W and Shift+W for its weight, S
 for one more row of points after the picked one (Shift+S the other way), A for all. The first edit of a preset turns it
 into a custom net.
 

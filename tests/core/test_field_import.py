@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Field Import: a textured glTF or GLB prop in as a field with surface tiles (core/import_nodes.py)."""
+"""Import Model: a textured glTF or GLB prop in as a field with surface tiles (core/import_nodes.py)."""
 
 import numpy as np
 import pytest
@@ -186,7 +186,9 @@ def test_export_writes_the_import_back_out(tmp_path, cache):
     parts = C.load_gltf(o["gltf"])
     s = C.sample(parts, 4000, np.random.default_rng(0))
     st = IN.store_of(e.field("prop"))
-    want = st.sample("colour", s.p, st.normal(s.p))
+    up = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]])  # glTF is Y up; the app Z up
+    at = s.p @ up.T
+    want = st.sample("colour", at, st.normal(at))
     err = np.abs(s.c - want).max(1)  # a 256 map: about one point in six sits within a texel of a checker edge
     assert np.median(err) < 3 and (err < 12).mean() > 0.75, (np.median(err), (err < 12).mean())
     # moved, turned and scaled: the maps follow the prop (each texel read in the import's own space)
@@ -195,7 +197,7 @@ def test_export_writes_the_import_back_out(tmp_path, cache):
     om = e.field_export("moved", str(tmp_path / "out3" / "moved.gltf"), faces=400, size=256, formats=["gltf"])
     sm = C.sample(C.load_gltf(om["gltf"]), 4000, np.random.default_rng(0))
     a = np.array([[0.0, -2.0, 0.0], [2.0, 0.0, 0.0], [0.0, 0.0, 2.0]])  # world = a @ local + (1, 0, 0)
-    loc = (sm.p - [1.0, 0.0, 0.0]) @ np.linalg.inv(a).T
+    loc = (sm.p @ up.T - [1.0, 0.0, 0.0]) @ np.linalg.inv(a).T
     wm = st.sample("colour", loc, st.normal(loc))
     em_ = np.abs(sm.c - wm).max(1)
     assert np.median(em_) < 3, np.median(em_)

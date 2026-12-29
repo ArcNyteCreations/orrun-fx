@@ -236,7 +236,11 @@ class ModifierPanel(QScrollArea):
         else:
             self._fill(lay, path_of(ed.node, chan), how)
         lay.addStretch(1)
+        old = self.takeWidget()  # (setWidget would delete it at once, under the field that called this)
         self.setWidget(page)
+        if old is not None:
+            old.hide()
+            old.deleteLater()
 
     def _fill(self, lay: QVBoxLayout, path: str, how: dict) -> None:
         mods = [dict(m) for m in how.get("modifiers") or []]

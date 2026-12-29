@@ -2,7 +2,7 @@
 """Field damage commands of the command API (MCP group ``fields``): shoot, cut, dent and scorch a part, list
 and remove what was done (docs/FIELD_MODELING.md, FS1).
 
-Edits live on a Field Damage node as data, so damage stays editable, is saved with the scene and plays back
+Edits live on a Damage node as data, so damage stays editable, is saved with the scene and plays back
 by frame; each command is one undo step. The viewport tools and the simulations write the same edits.
 """
 
@@ -20,8 +20,8 @@ FIELD_COMMANDS = ("field_shoot", "field_cut", "field_dent", "field_scorch", "fie
                   "field_acid", "field_pour", "field_heat_from_sim", "field_harden_from_sim", "field_collider",
                   "field_grow")  # fmt: skip
 FIELD_READS = ("field_bevel_at", "field_cut_open", "field_damage_list", "field_shapes", "field_plugs", "field_melt_report")  # the rest are undo steps
-HARDEN_TEXT_MAX = 5_000_000  # the Field From Liquid node's Frozen liquid text limit
-HEAT_TEXT_MAX = 1_000_000  # the Field Melt node's Heat text limit
+HARDEN_TEXT_MAX = 5_000_000  # the Solid from Liquid node's Frozen liquid text limit
+HEAT_TEXT_MAX = 1_000_000  # the Melt node's Heat text limit
 GESTURES = ("field_pull", "field_bevel", "field_slot", "field_loopcut")
 
 
@@ -53,7 +53,7 @@ class FieldCommands:
         if node not in g["nodes"]:
             raise _err(f"no node {node!r}")
         if g["nodes"][node]["type"] != "field_damage":
-            raise _err(f"{node!r} is not a Field Damage node; add one after the part (create_node "
+            raise _err(f"{node!r} is not a Damage node; add one after the part (create_node "
                        f"field_damage) and wire the part's field into it")
         try:
             return D.parse(g["nodes"][node]["params"].get("edits", "[]"))
@@ -91,7 +91,7 @@ class FieldCommands:
     def field_shoot(self, node: str, origin: list, direction: list, calibre: float = 0.009, through: bool = True,
                     depth: float = 0.0, frame: float | None = None) -> dict:
         """Shoot a bullet at a part: a round hole ``calibre`` wide (m) where the ray from ``origin`` along
-        ``direction`` meets the Field Damage node's field, straight through the first wall it meets
+        ``direction`` meets the Damage node's field, straight through the first wall it meets
         (``through``) or ``depth`` deep (default 4 calibres) with a round bottom. It appears from ``frame`` on
         (left out: from the start). Answers the entry and exit points; refuses a miss."""
         from . import damage as D
@@ -165,7 +165,7 @@ class FieldCommands:
         return self._add_edit(node, edits, e)
 
     def field_damage_list(self, node: str) -> dict:
-        """The damage on a Field Damage node, in the order it was done: index, kind, tool, frame and a summary."""
+        """The damage on a Damage node, in the order it was done: index, kind, tool, frame and a summary."""
         from . import damage as D
 
         edits = self._damage_node(node)
@@ -173,7 +173,7 @@ class FieldCommands:
                                          "frame": e.get("frame"), "what": D.summary(e)} for i, e in enumerate(edits)]}
 
     def field_damage_remove(self, node: str, index: int | list | None = None) -> dict:
-        """Remove damage from a Field Damage node: one index, a list of them, or (left out) all of it. One undo
+        """Remove damage from a Damage node: one index, a list of them, or (left out) all of it. One undo
         step."""
         from . import damage as D
 
@@ -199,7 +199,7 @@ class FieldCommands:
         if node not in g["nodes"]:
             raise _err(f"no node {node!r}")
         if g["nodes"][node]["type"] != "field_melt":
-            raise _err(f"{node!r} is not a Field Melt node; add one after the part (create_node field_melt) and "
+            raise _err(f"{node!r} is not a Melt node; add one after the part (create_node field_melt) and "
                        "wire the part's field into it")
         try:
             return json.loads(g["nodes"][node]["params"].get("heat", "[]") or "[]")
@@ -208,7 +208,7 @@ class FieldCommands:
 
     def field_torch(self, node: str, at: list, direction: list, power: float = 3000.0, radius: float = 0.006,
                     start: float = 0.0, end: float | None = None) -> dict:
-        """Point a torch at a part on a Field Melt node: ``power`` watts reach the surface in a spot of ``radius``
+        """Point a torch at a part on a Melt node: ``power`` watts reach the surface in a spot of ``radius``
         (m) along the line from ``at`` along ``direction``, from ``start`` to ``end`` seconds (left out: to the
         end of the shot). The part melts at the speed its material allows and the metal leaves as liquid drops of
         the same mass. One undo step."""
@@ -231,7 +231,7 @@ class FieldCommands:
 
     def field_jet(self, node: str, at: list, direction: list, speed: float = 20.0, radius: float = 0.006,
                   start: float = 0.0, end: float | None = None, at_end: list | None = None) -> dict:
-        """Aim a water jet at a part on a Field Erode node: ``speed`` m/s from a nozzle at ``at`` along
+        """Aim a water jet at a part on a Erode node: ``speed`` m/s from a nozzle at ``at`` along
         ``direction``, a spot of ``radius`` (m), from ``start`` to ``end`` seconds; with ``at_end`` the nozzle
         sweeps in a line from at to at_end over that time and cuts a groove that follows it. One undo step."""
         import json
@@ -243,7 +243,7 @@ class FieldCommands:
         if node not in g["nodes"]:
             raise _err(f"no node {node!r}")
         if g["nodes"][node]["type"] != "field_erode":
-            raise _err(f"{node!r} is not a Field Erode node; add one after the part (create_node field_erode) "
+            raise _err(f"{node!r} is not a Erode node; add one after the part (create_node field_erode) "
                        "and wire the part's field into it")
         jets = json.loads(g["nodes"][node]["params"].get("jets", "[]") or "[]")
         j = {"at": at, "direction": direction, "speed": speed, "radius": radius, "start": start}
@@ -264,7 +264,7 @@ class FieldCommands:
     def field_acid(self, node: str, at: list | None = None, direction: list | None = None, radius: float = 0.01,
                    strength: float = 1.0, start: float = 0.0, end: float | None = None, at_end: list | None = None,
                    level: float | None = None, lo: list | None = None, hi: list | None = None) -> dict:
-        """Put acid on a part on a Field Erode node. Sprayed: from ``at`` along ``direction`` in a spot of
+        """Put acid on a part on a Erode node. Sprayed: from ``at`` along ``direction`` in a spot of
         ``radius`` (m), sweeping to ``at_end`` by ``end`` if given. A bath: give ``level`` (z, m) instead, and
         everything below it (inside ``lo``..``hi`` if given) dissolves. ``strength`` 0..1 (1 = strong acid), from
         ``start`` to ``end`` seconds. The part's material sets the speed (aluminium and steel fast, concrete
@@ -309,7 +309,7 @@ class FieldCommands:
         if node not in g["nodes"]:
             raise _err(f"no node {node!r}")
         if g["nodes"][node]["type"] != "field_erode":
-            raise _err(f"{node!r} is not a Field Erode node; add one after the part (create_node field_erode) "
+            raise _err(f"{node!r} is not a Erode node; add one after the part (create_node field_erode) "
                        "and wire the part's field into it")
         try:
             return json.loads(g["nodes"][node]["params"].get("jets", "[]") or "[]")
@@ -318,7 +318,7 @@ class FieldCommands:
 
     def field_pour(self, node: str, seconds: float = 5.0, spacing: float = 0.004, density: float = 7000.0,
                    viscosity: float = 0.05, name: str | None = None) -> dict:
-        """Pour what a Field Melt node melts into the liquid solver: its drops up to ``seconds`` become a Liquid
+        """Pour what a Melt node melts into the liquid solver: its drops up to ``seconds`` become a Liquid
         From Points node (particles ``spacing`` m apart, liquid ``density`` kg/m^3), each entering at the time it
         melted with the same mass. The scene needs a tank (the liquid's floor and walls) and no other water.
         One undo step."""
@@ -348,7 +348,7 @@ class FieldCommands:
 
     def field_heat_from_sim(self, node: str, seconds: float = 2.0, every: float = 0.5, write: bool = True) -> dict:
         """Simulate the shot (a private copy; the scene does not move) for ``seconds`` and use the gas solver's
-        heat (fire, hot smoke) next to a Field Melt node's part as its heat: the gas temperature around the part,
+        heat (fire, hot smoke) next to a Melt node's part as its heat: the gas temperature around the part,
         averaged over each ``every`` seconds, heats every surface it touches by convection and the flame's
         radiation, and the part melts where that is enough. ``write`` adds the heat to the node (one undo step);
         off, it only reports it."""
@@ -416,7 +416,7 @@ class FieldCommands:
                    time_scale: float = 1.0, rate: float | None = None, wind: list | None = None,
                    water: float | None = None, material: str | None = None, seeds: list | None = None,
                    count: int | None = None, seed: int = 0, corrosivity: str | None = None) -> dict:
-        """Grow something on a part through a Field Grow node: ``kind`` rust (steel and iron only), ice (below
+        """Grow something on a part through a Growth node: ``kind`` rust (steel and iron only), ice (below
         freezing, carried by ``wind`` m/s with ``water`` kg/m^3 of spray or rain), frost (a part colder than the
         air's frost point), moss (damp wood and stone) or crystals (``material`` salt or quartz, from ``seeds``
         points, ``count`` scattered with ``seed``, or else the points wired into the node's seeds input). Rust:
@@ -432,7 +432,7 @@ class FieldCommands:
         if node not in g["nodes"]:
             raise _err(f"no node {node!r}")
         if g["nodes"][node]["type"] != "field_grow":
-            raise _err(f"{node!r} is not a Field Grow node; add one after the part (create_node field_grow) and "
+            raise _err(f"{node!r} is not a Growth node; add one after the part (create_node field_grow) and "
                        "wire the part's field into it")
         try:
             have = json.loads(g["nodes"][node]["params"].get("growth", "[]") or "[]")
@@ -455,7 +455,7 @@ class FieldCommands:
         return {"node": node, "index": len(have) - 1, "growths": len(have)}
 
     def field_melt_report(self, node: str, frame: float = 0.0) -> dict:
-        """How much a Field Melt node has melted by ``frame``: liquid mass (kg), drops, band tiles and memory."""
+        """How much a Melt node has melted by ``frame``: liquid mass (kg), drops, band tiles and memory."""
         from ..core import nodegraph as G
 
         self._melt_node(node)
@@ -475,7 +475,7 @@ class FieldCommands:
 
     def field_damage_from_sim(self, node: str, seconds: float = 2.0, write: bool = True) -> dict:
         """Simulate the shot (a private copy; the scene does not move) for ``seconds`` and keep what it did to the
-        parts of a Field Damage node's field that went to simulation with field_to_physical (a breakable named
+        parts of a Damage node's field that went to simulation with field_to_physical (a breakable named
         after each part, with or without a prefix): dents where they were hit (metals, and wood crushed), holes
         where a bullet (a body under 3 cm, over 80 m/s) hit, scorch where a piece burned, each from the frame
         it happened. ``write`` adds them to the node (one undo step); off, it only reports them."""
@@ -522,7 +522,7 @@ class FieldCommands:
     def field_harden_from_sim(self, node: str | None = None, seconds: float = 5.0, write: bool = True) -> dict:
         """Simulate the shot (a private copy; the scene does not move) for ``seconds`` and keep the liquid that
         froze: the liquid must harden (a Liquid or Liquid From Points with Hardens as set and a Temperature).
-        Every particle that set, with its mass and the time it set, goes into a Field From Liquid node (``node``,
+        Every particle that set, with its mass and the time it set, goes into a Solid from Liquid node (``node``,
         made after the liquid when left out), which turns them into a solid part frame by frame. One undo step."""
         import json
 
@@ -537,7 +537,7 @@ class FieldCommands:
         if node is not None:
             g = self.scene.graph
             if node not in g["nodes"] or g["nodes"][node]["type"] != "field_harden":
-                raise _err(f"{node!r} is not a Field From Liquid node (create_node field_harden)")
+                raise _err(f"{node!r} is not a Solid from Liquid node (create_node field_harden)")
         scene = type(self.scene).from_dict(self.scene.to_dict())
         sim = Simulation(scene)
         fps = float(scene.settings.fps)
@@ -573,7 +573,7 @@ class FieldCommands:
                        friction: float = 0.5, temperature: float = 0.0, position=(0.0, 0.0, 0.0)) -> dict:
         """Make a field part a collider for liquid, smoke and cloth (docs/FIELD_MODELING.md, FS4): they read its
         distance field directly, with no mesh in between, and see its damage and melting on the next frame.
-        ``part`` picks one Field Material part (empty: the whole field); ``cell`` the sampling cell in metres (0:
+        ``part`` picks one Physical Material part (empty: the whole field); ``cell`` the sampling cell in metres (0:
         the longest side / 256); ``thickness`` a contact skin; ``temperature`` (K, 0 = off) makes it a mould that
         takes heat from liquid touching it. ``position`` moves the field's own frame. Adds a Field Collider object
         named ``name`` (default: the node's name and "_collider"). One undo step."""
@@ -670,7 +670,7 @@ class FieldGestureCommands:
     def field_bevel(self, node: str, origin: list, direction: list, radius: float, mode: str = "round",
                     frame: float = 0.0) -> dict:
         """Round (``mode`` round), chamfer or smooth the edge where the ray meets ``node``'s field, ``radius``
-        metres. A seam between two shapes sets the Field Boolean that joins them; an edge of one box or
+        metres. A seam between two shapes sets the Boolean that joins them; an edge of one box or
         cylinder sets its corner or rim radius, or with ``mode`` chamfer chamfers just that edge (a Field Edge
         Bevel, as field_bevel_edge: a box's own corners only round). Answers the node changed and what was
         bevelled."""
@@ -693,8 +693,8 @@ class FieldGestureCommands:
     def field_slot(self, node: str, start_origin: list, start_direction: list, end_origin: list,
                    end_direction: list, width: float = 0.01, depth: float = 0.01, frame: float = 0.0) -> dict:
         """Cut a slot ``width`` wide and ``depth`` deep along the surface of ``node``'s field, from where the
-        start ray meets it to where the end ray does, round-ended and round-bottomed: a new Field Box cutter, taken away by ``node`` itself
-        if it is a subtracting Field Boolean, otherwise by a new one placed after ``node`` (wires and the
+        start ray meets it to where the end ray does, round-ended and round-bottomed: a new Cube cutter, taken away by ``node`` itself
+        if it is a subtracting Boolean, otherwise by a new one placed after ``node`` (wires and the
         display flag move to it). Answers the cutter and the boolean."""
         from . import gestures as GS
         from .model import FieldError
@@ -725,7 +725,7 @@ class FieldGestureCommands:
         return {**got, "params": cap}
 
     def field_loopcut(self, node: str, origin: list, direction: list, stroke: list, frame: float = 0.0) -> dict:
-        """Split the Field Box under the ray in two where the ray meets it, square to the box along
+        """Split the Cube under the ray in two where the ray meets it, square to the box along
         ``stroke`` (the direction [x, y, z] the cut line is drawn along the face), so each half can be pulled on its own: the box
         keeps one half, a new box beside it takes the other, joined by a new union. Needs a sharp box."""
         from . import gestures as GS
@@ -754,13 +754,13 @@ class FieldGestureCommands:
 
     def field_shapes(self, node: str, frame: float = 0.0) -> dict:
         """The Shapes list of a field node: every shape node that went into it, in order, each with its node
-        type, whether it adds material or cuts it, and the Field Boolean (and input) it is wired into."""
+        type, whether it adds material or cuts it, and the Boolean (and input) it is wired into."""
         from . import shapes as SH
 
         return {"node": node, "shapes": SH.rows(self._gesture_field(node, frame), self.scene.graph)}
 
     def field_reorder(self, boolean: str, order: list) -> dict:
-        """Put the fields wired into a Field Boolean's B input in ``order`` (their node names, each once): each
+        """Put the fields wired into a Boolean's B input in ``order`` (their node names, each once): each
         is combined in turn, so the order decides which cutter owns a face where two overlap. One undo step."""
         from . import shapes as SH
         from .model import FieldError
@@ -872,7 +872,7 @@ class FieldGestureCommands:
         return {**out, "depth": cut.depth, "mode": cut.mode}
 
     def field_cut_live(self, node: str, params: dict, mode: str, depth: float, inset_width: float = 0.0015) -> dict:
-        """Put a finished live cutter into ``node``: ``params`` are its Field Outline's (what the live cutter in the
+        """Put a finished live cutter into ``node``: ``params`` are its Outline's (what the live cutter in the
         view shows). field_draw_cut is the one to call by hand. One undo step."""
         from . import live_cut as LC
 
@@ -948,7 +948,7 @@ class FieldGestureCommands:
 
     def field_repeat(self, node: str, kind: str, axis: str = "x", count: int = 4, step: list | None = None) -> dict:
         """Mirror, array or radially repeat what ``node`` makes, as the viewport tools do: inserts a Field
-        Mirror (``axis``), Field Array (``count`` copies ``step`` apart) or Field Radial Array (``count`` round
+        Mirror (``axis``), Array (``count`` copies ``step`` apart) or Radial Array (``count`` round
         ``axis``) right after it; wires and display move along. One undo step."""
         types = {"mirror": "field_mirror", "array": "field_array", "radial": "field_radial"}
         if kind not in types:
@@ -969,7 +969,7 @@ class FieldGestureCommands:
     def field_bevel_edge(self, node: str, origin: list, direction: list, radius: float, mode: str = "round",
                          frame: float = 0.0) -> dict:
         """Round or chamfer just the one straight edge where the ray meets ``node``'s field (every other edge
-        stays sharp), ``radius`` metres. Added to ``node`` if it is a Field Edge Bevel node, otherwise to a new
+        stays sharp), ``radius`` metres. Added to ``node`` if it is a Bevel Edges node, otherwise to a new
         one placed after ``node`` (wires and display move along). An edge between box faces or cylinder caps
         follows them when the shapes change later. One undo step."""
         import json
@@ -1046,7 +1046,7 @@ class FieldGestureCommands:
     def field_bevel_all(self, node: str, width: float, kind: str = "chamfer", angle: float = 0.0) -> dict:
         """Bevel every edge of ``node``'s field at once: ``kind`` chamfer or round for the outside edges, chamfer_inside
         or fillet for the inside corners, chamfer_corners for the points where edges meet alone, ``width`` metres. Flat bevels
-        leave edges that turn by less than ``angle`` degrees as they are. A Field Filter after ``node`` (wires and display move
+        leave edges that turn by less than ``angle`` degrees as they are. A Fillet Edges after ``node`` (wires and display move
         along). One undo step."""
         if kind not in ("chamfer", "round", "chamfer_inside", "fillet", "chamfer_corners"):
             raise _err("kind must be chamfer, round, chamfer_inside, fillet or chamfer_corners")
@@ -1068,7 +1068,7 @@ class FieldGestureCommands:
                          loop: bool = False, frame: float = 0.0) -> dict:
         """Cut a panel line into ``node``'s field along a stroke: ``points`` are rays [[origin, direction], ...]
         aimed at the surface (two or more). The line follows the stroke from point to point, or with ``loop``
-        runs right round the part, square to the stroke. ``width`` and ``depth`` in metres. A Field Groove
+        runs right round the part, square to the stroke. ``width`` and ``depth`` in metres. A Groove
         after ``node`` (wires and display move along) cuts it. One undo step."""
         from . import gestures as GS
         from .model import FieldError

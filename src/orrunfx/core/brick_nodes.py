@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Field Views: a field as a brick store, and the views made from it (docs/UNIFIED_FIELD.md "U2"); Field Quad
+"""Shape Views: a field as a brick store, and the views made from it (docs/UNIFIED_FIELD.md "U2"); Quad
 Remesh: clean quads from that store (docs/FIELD_MODELING.md "F6").
 
 The node samples its field into a ``unified.bricks.BrickStore`` at the asked cell (made once per field and
-resolution, as Field to Mesh caches its mesh) and hands on one view of it as geometry: the dual contouring
+resolution, as Shape to Mesh caches its mesh) and hands on one view of it as geometry: the dual contouring
 mesh, surfels (splats as points with N, pscale and Cd), particles filling the inside, or strands growing from
 the surface. Level picks a coarser level of detail of the same store (each level halves the cells).
 """
@@ -41,7 +41,7 @@ def field_store(f, resolution: int, who: str = "field"):
         raise GraphError(f"node {who!r}: {e}") from None
 
 
-@node("field_views", "Field Views", "field", "field", inputs=[FIELD_IN], outputs=[GEO_OUT],
+@node("field_views", "Shape Views", "field", "field", inputs=[FIELD_IN], outputs=[GEO_OUT],
       params={"view": ParamSpec("View", choices=VIEWS,
                                 help="mesh: quads from the bricks; splats: one disc per surface cell (points with "
                                      "N, pscale, Cd); points: particles filling the inside; strands: fibres "
@@ -115,7 +115,7 @@ def _make(V, st, kind: str, lv: int, p) -> Geometry:
 LAYOUTS = ("auto", "regular", "fine")
 
 
-@node("field_quad_remesh", "Field Quad Remesh", "field", "field", inputs=[FIELD_IN], outputs=[GEO_OUT],
+@node("field_quad_remesh", "Quad Remesh", "field", "field", inputs=[FIELD_IN], outputs=[GEO_OUT],
       params={"faces": ParamSpec("Faces", "", 16, 2_000_000, 200, 50_000, 100, 0, integer=True,
                                  help="About this many quads"),
               "resolution": ParamSpec("Resolution", "", 0, 1024, 0, 512, 1, 0, integer=True,

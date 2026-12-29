@@ -41,7 +41,7 @@ class RetopoCommands:
         return n
 
     def retopo_new(self, source: str, name: str = "retopo", show: bool = True) -> dict:
-        """Add a Field Retopo node on field node ``source`` to draw quads on; ``show`` shows the cage in the viewport
+        """Add a Retopo node on field node ``source`` to draw quads on; ``show`` shows the cage in the viewport
         (Retopo mode keeps the field shown and draws the cage over it). One undo step."""
         if self.field(source) is None:
             raise _err(f"{source!r} gives no field")
@@ -61,7 +61,7 @@ class RetopoCommands:
                     index: int = -1, co: list | None = None, faces: list | None = None, iters: int = 5,
                     distance: float = 0.0, axis: str = "none", snap: float = 0.0,
                     count: int = 1) -> dict:
-        """One Retopo mode edit of a Field Retopo (one undo step; points are put on the surface). ``op``: quad (a
+        """One Retopo mode edit of a Retopo (one undo step; points are put on the surface). ``op``: quad (a
         face through 3 or 4 ``points``, reusing vertices within ``snap`` m), extend (pull ``edge`` [i, j] out to the
         two ``points``), move (vertex ``index`` to ``co``), delete (``faces``), relax (``iters`` passes), merge
         (weld vertices closer than ``distance``), mirror (``axis`` none, x, y or z), radial (``count``
@@ -118,7 +118,7 @@ class RetopoCommands:
         return {"node": node, "verts": len(cage["verts"]), "faces": len(cage["faces"]), **sets}
 
     def retopo_export(self, node: str, path: str) -> dict:
-        """Write a Field Retopo's cage (mirror included, on the surface) as OBJ (quads kept) or glTF (``.gltf``,
+        """Write a Retopo's cage (mirror included, on the surface) as OBJ (quads kept) or glTF (``.gltf``,
         triangles)."""
         from ..core.retopo_nodes import cage_of
         from ..unified import retopo as RT
@@ -146,7 +146,7 @@ class RetopoCommands:
 
     # -- UV seams -------------------------------------------------------------------------------------------------
     def uv_seam_add(self, node: str, points: list) -> dict:
-        """Mark a UV seam on a Field Quad Remesh's surface: a line through ``points`` ([[x, y, z], ...], two or
+        """Mark a UV seam on a Quad Remesh's surface: a line through ``points`` ([[x, y, z], ...], two or
         more) that the unwrap cuts along. One undo step."""
         n = self._typed(node, "field_quad_remesh")
         if not points or len(points) < 2:
@@ -159,13 +159,13 @@ class RetopoCommands:
         return {"node": node, "seams": len(lines)}
 
     def uv_seams_clear(self, node: str) -> dict:
-        """Remove every seam you marked on a Field Quad Remesh (the sharp-edge seams stay). One undo step."""
+        """Remove every seam you marked on a Quad Remesh (the sharp-edge seams stay). One undo step."""
         self._typed(node, "field_quad_remesh")
         self._edit(f"clear UV seams on {node}", lambda g: g.set_param(node, "seams", ""))
         return {"node": node, "seams": 0}
 
     def uv_report(self, node: str, res: int = 512) -> dict:
-        """How good a Field Quad Remesh's UVs are: share of the area within the stretch limit, chart count, fill
+        """How good a Quad Remesh's UVs are: share of the area within the stretch limit, chart count, fill
         of the unit square, and the overlap (share of texels two charts both cover; must be 0)."""
         from ..unified import uv as UV
 
@@ -173,5 +173,5 @@ class RetopoCommands:
         g = self.geometry(node)
         qm = UV.from_geometry(g) if g is not None else None
         if qm is None:
-            raise _err("no UVs: turn UVs on in the Field Quad Remesh")
+            raise _err("no UVs: turn UVs on in the Quad Remesh")
         return UV.report(qm, int(res))

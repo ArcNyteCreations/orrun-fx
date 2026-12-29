@@ -42,24 +42,28 @@ def test_render_menu_and_the_render_page(app, tmp_path):
     assert w.act_render_image.shortcut().toString() == "F12"
     assert not w.stop_render()  # nothing running: Esc falls through to the other jobs
     page = RenderPage(w)
-    say, rs = page.form._set, lambda: w.engine.scene.render
+    rs = lambda: w.engine.scene.render  # noqa: E731
+
+    def say(k, v):
+        next(f for f in page.forms() if k in f.options)._set(k, v)
+
     for k, v in {"width": 320, "spp": 16, "output": str(tmp_path / "shot_####.exr"), "motion_blur": True, "shutter": 0.25,
                  "view": "ACES 2.0", "display": "Display P3", "noise_threshold": 0.01, "min_samples": 32, "time_limit": 90.0,
                  "clamp_indirect": 10.0, "glare": 0.2, "glare_streaks": 6}.items():
         say(k, v)
         assert getattr(rs(), k) == v, k
     assert rs().camera is None
-    page.lock_btn.click()  # fixed camera from the view
+    page.lock_camera()  # fixed camera from the view
     assert rs().camera is not None and "fov" in rs().camera
     w.engine.undo()
     assert rs().camera is None
     w.engine.undo()
     page.reload()
-    assert rs().glare_streaks != 6 and page.form.values()["glare_streaks"] == rs().glare_streaks and rs().glare == 0.2
+    assert rs().glare_streaks != 6 and page.values()["glare_streaks"] == rs().glare_streaks and rs().glare == 0.2
     exr, png = w._final().outputs(7)
     assert exr == str(tmp_path / "shot_0007.exr") and png.endswith("shot_0007.png")
     say("output", "shot.txt")  # refused: the notice says why and the page shows the scene's again
-    assert rs().output.endswith(".exr") and ".exr" in w.notice_label.text() and page.form.values()["output"] == rs().output
+    assert rs().output.endswith(".exr") and ".exr" in w.notice_label.text() and page.values()["output"] == rs().output
     w.close()
 
 

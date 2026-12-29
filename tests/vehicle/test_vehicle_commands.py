@@ -52,6 +52,31 @@ def test_a_model_without_wheels_changes_nothing():
     assert json.dumps(e.scene.graph, sort_keys=True) == before
 
 
+def test_picked_objects_become_the_wheels_of_the_body():
+    e = Engine()
+    spots = [(1.3, 0.8), (1.3, -0.8), (-1.3, 0.8), (-1.3, -0.8)]
+    discs = []
+    for x, y in spots:  # (nothing in their names says wheel)
+        discs.append(e.add_shape("field_cylinder", params={"radius": 0.35, "height": 0.2, "rotation": [90, 0, 0]})["id"])
+        e.place_object(discs[-1], location=[x, y, 0.35])
+    crate = e.add_shape("field_box", params={"size": [4, 1.4, 0.8]})["id"]
+    e.place_object(crate, location=[0, 0, 0.9])
+    body = SO.end_of(e.scene.graph, crate)
+    before = json.dumps(e.scene.graph, sort_keys=True)
+    for wrong, why in ((discs[:1], "two wheels"), ([crate, discs[0]], "own wheels")):
+        with pytest.raises(CommandError, match=why):
+            e.vehicle_add(body, wheels=wrong)
+    assert json.dumps(e.scene.graph, sort_keys=True) == before
+    r = e.vehicle_add(body, wheels=discs)
+    assert len(r["wheels"]) == 4 and SO.of_node(e.scene.graph, r["drive"]) == crate
+    got = e.vehicle_wheels(r["vehicle"])["wheels"]
+    assert np.allclose([w["middle"][:2] for w in got], spots) and all(w["radius"] == pytest.approx(0.35, rel=1e-3) for w in got)
+    a, b = (e.vehicle_report(r["drive"], f)["metres"] for f in (1, 25))
+    assert b > a + 1
+    e.undo()
+    assert json.dumps(e.scene.graph, sort_keys=True) == before
+
+
 def test_wheels_by_hand_and_the_hitch():
     e = scene(trailer=False)
     w = [f"veh_wheel{i}" for i in range(4)]

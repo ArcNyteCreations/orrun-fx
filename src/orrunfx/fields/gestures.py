@@ -3,7 +3,7 @@
 
 A gesture starts from what the person sees: a ray from the camera through the cursor meets the field, and the
 field says which shape node made that surface. The gesture then changes ordinary graph nodes, never a hidden
-copy: pull resizes that shape node (its opposite face stays put), bevel sets the seam of the Field Boolean that
+copy: pull resizes that shape node (its opposite face stays put), bevel sets the seam of the Boolean that
 joins the two shapes (or the shape's own corner radius), a slot adds a capsule cutter and a subtract, a loop
 cut splits a box node into two that can be pulled on their own. Everything stays editable in the parameters,
 the handles and by agents, and each gesture is one undo step (the Engine commands in fields/commands.py).
@@ -123,7 +123,7 @@ def pull(f: FieldModel, graph: dict, origin, direction, distance: float) -> tupl
 
 
 def _boolean_joining(graph: dict, f: FieldModel, a: str, b: str) -> str | None:
-    """The deepest Field Boolean whose subtree holds both shapes (the one whose seam is that edge)."""
+    """The deepest Boolean whose subtree holds both shapes (the one whose seam is that edge)."""
     G = _gesture()
     r = f.recipe()
     try:
@@ -140,7 +140,7 @@ def _boolean_joining(graph: dict, f: FieldModel, a: str, b: str) -> str | None:
 
 class EdgeOnly(FieldError):
     """A chamfer aimed at the edge of a box or cylinder from before version 2: those only round their corners, so the
-    caller chamfers just that one edge instead (a Field Edge Bevel, as the Bevel Edge tool makes)."""
+    caller chamfers just that one edge instead (a Bevel Edges, as the Bevel Edge tool makes)."""
 
 
 def _style(graph: dict, own: str, style: str, mode: str) -> dict:
@@ -149,7 +149,7 @@ def _style(graph: dict, own: str, style: str, mode: str) -> dict:
 
 def bevel(f: FieldModel, graph: dict, origin, direction, radius: float, mode: str = "round") -> tuple[str, dict, str]:
     """Round or chamfer the edge under the ray: returns the node, its changed parameters and what was bevelled.
-    A seam where two shapes meet sets that Field Boolean's seam (every cutter of it gets the same one); an
+    A seam where two shapes meet sets that Boolean's seam (every cutter of it gets the same one); an
     edge of a single box or cylinder sets its own corner or rim, round or flat (all of its edges; EdgeOnly when
     chamfering one from before version 2, whose own corners are only ever round)."""
     if mode not in ("round", "chamfer", "smooth"):
@@ -195,7 +195,7 @@ def bevel(f: FieldModel, graph: dict, origin, direction, radius: float, mode: st
 
 def slot(f: FieldModel, a_ray: tuple, b_ray: tuple, width: float, depth: float) -> dict:
     """A slot from where the first ray meets the part to where the second does, ``width`` wide and ``depth``
-    deep into the surface, round-ended and round-bottomed like a ball end mill cuts it: the Field Box
+    deep into the surface, round-ended and round-bottomed like a ball end mill cuts it: the Cube
     parameters of the cutter (centre on the surface, rotation, size, corner radius = half the width). The box
     reaches as far above the surface as below, so it always opens the slot to the outside."""
     if not (width > 0 and depth > 0):
@@ -248,7 +248,7 @@ def loopcut(f: FieldModel, graph: dict, origin, direction, stroke_dir) -> tuple[
     p_hit, shape = hit(f, origin, direction)
     node = graph["nodes"].get(shape)
     if node is None or node["type"] != "field_box":
-        raise FieldError(f"loop cut works on Field Box nodes; {shape} is "
+        raise FieldError(f"loop cut works on Cube nodes; {shape} is "
                          f"{node['type'] if node else 'not a graph node'}")
     p = node["params"]
     if float(p.get("corner_radius", 0.0)) > 0:
@@ -311,7 +311,7 @@ def _uv(fr: dict, pts, grid: float) -> np.ndarray:
 def draw_cut(f: FieldModel, graph: dict, origin, direction, shape: str, points, depth: float, mode: str = "cut",
              sides: int = 6, grid: float = 0.0, corner_radius: float = 0.0, custom: list | None = None,
              frame: dict | None = None) -> dict:
-    """The Field Outline that a draw-cut makes: the drawing plane from the ray, the outline from ``points``
+    """The Outline that a draw-cut makes: the drawing plane from the ray, the outline from ``points``
     (world points on that face: box = two corners, circle and n-gon = centre and a point on the rim, lasso =
     the drawn path), snapped to ``grid`` metres on the face, as thick as the mode needs. Returns the outline's
     parameters, its size on the face and the mode's placement. ``custom``: an outline to stretch into the drawn box, as
@@ -472,7 +472,7 @@ def plug_outlines(plug: dict) -> list[np.ndarray]:
 def edge_bevel(f: FieldModel, origin, direction, radius: float, mode: str = "round") -> dict:
     """Round or chamfer only the straight edge under the ray, every other edge kept sharp: the recipe nodes of
     the bevel (an edge cutter that follows the two faces it joins when they are box faces or cylinder caps,
-    otherwise a frozen sliver in a box along the edge), ready for a Field Edge Bevel node's ``edits``."""
+    otherwise a frozen sliver in a box along the edge), ready for a Bevel Edges node's ``edits``."""
     import copy as _copy
 
     G = _gesture()

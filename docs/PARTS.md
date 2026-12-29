@@ -3,7 +3,7 @@
 A **base shape** (any solid from Modeling or an import; `hull` in scripts) gets closed panels, bolts, ribs and hinges that fit together as real ones do. Nothing here is a sheet without a
 thickness. Plan and gates: [plans/parts-tab.md](plans/parts-tab.md). Code: `src/orrunfx/assembly/`.
 
-Pick any field model, open the **Parts** workspace and draw. The first part puts a Field Parts node on the model; the model
+Pick any field model, open the **Parts** workspace and draw. The first part puts a Hull Parts node on the model; the model
 below stays as it is and can still be changed.
 
 ## Curved metal
@@ -25,8 +25,8 @@ edges folded ones. To change a curve, change the base shape; the parts follow.
 | Pull off | T | Hides a panel and its bolts, to see behind it. |
 | Ruler | M | Two points give a distance, a third the angle. |
 
-`[` and `]` turn the next panel. Sizes can be typed while dragging. Numpad / (or **Only This**) shows the picked parts alone.
-**Pull Apart** slides every part away from the others, to look at each, and back together. It only changes the view. The sun casts no shadow meanwhile, as a part's shadow on another reads as a dark patch.
+`[` and `]` turn the next panel. Sizes can be typed while dragging. Numpad / (or **Local View**) shows the picked parts alone.
+**Exploded View** slides every part away from the others, to look at each, and back together. It only changes the view. The sun casts no shadow meanwhile, as a part's shadow on another reads as a dark patch.
 
 ## What parts know
 
@@ -69,4 +69,4 @@ print(e.parts_check(n)["findings"]); e.parts_fix(n)
 ## Limits
 
 Threads are not modeled. A panel or rib has to be at least 1/900 of its length thick (0.7 mm for 600 mm), or it can't be drawn whole. A hinge needs a straight edge. An edge slope on a strongly curved edge widens the gap towards the edge's
-ends, and the fit check says so. The check does not see parts of another Field Parts node.
+ends, and the fit check says so. The check does not see parts of another Hull Parts node.

@@ -88,10 +88,9 @@ class Hand:
         print("LAND_TIMES " + json.dumps({name: TIMES[name]}), flush=True)
 
     def pick(self, landform: str) -> None:
-        g = self.page.gallery
         from PySide6.QtCore import Qt
 
-        it = next(g.item(i) for i in range(g.count()) if g.item(i).data(Qt.ItemDataRole.UserRole) == landform)
+        g, it = next((g, g.item(i)) for g in self.page.galleries.values() for i in range(g.count()) if g.item(i).data(Qt.ItemDataRole.UserRole) == landform)
         self.timed(f"start {landform}", lambda: g.itemClicked.emit(it))
 
     def light(self, name: str = LIGHT) -> None:

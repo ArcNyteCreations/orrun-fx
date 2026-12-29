@@ -39,3 +39,16 @@ def test_a_turned_box_is_edited_like_any_other(app, w):
         np.testing.assert_allclose(w.engine.object_place(key)["rotation"], [0.0, 0.0, 30.0], atol=1e-9)
     finally:
         m.set_mode("object")
+
+
+def test_a_cages_far_edges_are_hidden_like_a_boxes(w, app):  # noqa: F811
+    """After Convert to Cage the edges at the back were drawn over the front (tester, round nine)."""
+    key = add(app, w, "field_box")
+    e = w.edit_mode
+    e.set_mode("edit")
+    settle(app, w)
+    before = {n for n in e.behind() if "|" in n}
+    e.selection = [key]
+    e.to_cage()
+    settle(app, w)
+    assert e._cage_parts() and len(before) == 3 and {n for n in e.behind() if "|" in n} == before

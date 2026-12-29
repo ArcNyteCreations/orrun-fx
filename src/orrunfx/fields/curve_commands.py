@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Curve mode's commands: make a Field Spline or a Field NURBS Surface and edit its points (each edit is one undo
+"""Curve mode's commands: make a Spline or a NURBS Surface and edit its points (each edit is one undo
 step). docs/CURVES.md."""
 
 from __future__ import annotations
@@ -36,11 +36,11 @@ class CurveCommands:
     def _curve_node(self, node: str) -> dict:
         n = self.scene.graph["nodes"].get(node)
         if n is None or n["type"] != "field_spline":
-            raise _err(f"{node!r} is not a Field Spline")
+            raise _err(f"{node!r} is not a Spline")
         return n
 
     def curve_points(self, node: str) -> dict:
-        """A Field Spline's control points (co, left and right handles, handle type, radius, tilt, weight), its type,
+        """A Spline's control points (co, left and right handles, handle type, radius, tilt, weight), its type,
         whether it is closed, a NURBS curve's order and knots, and its length in metres."""
         from ..core.curve_nodes import curve_form, curve_points
 
@@ -58,7 +58,7 @@ class CurveCommands:
 
     def curve_new(self, name: str = "curve", points: list | None = None, profile: str = "circle",
                   radius: float = 0.01) -> dict:
-        """Add a Field Spline (shown in the viewport) through ``points`` ([[x, y, z], ...], at least two; auto
+        """Add a Spline (shown in the viewport) through ``points`` ([[x, y, z], ...], at least two; auto
         handles), swept with a ``profile`` (circle, rect, custom) of ``radius``. One undo step."""
         try:
             pts = [CV.point(p) for p in (points or [[-0.15, 0, 0], [0.15, 0, 0]])]
@@ -83,7 +83,7 @@ class CurveCommands:
                    target: str = "", offset: float = 0.0, samples: list | None = None, tolerance: float = 0.005,
                    radius: float | None = None, tilt: float | None = None, at: int | None = None,
                    kind: str = "", weight: float | None = None, factor: float | None = None) -> dict:
-        """One Curve mode edit of a Field Spline (one undo step). ``op``:
+        """One Curve mode edit of a Spline (one undo step). ``op``:
         add (Pen click: a point at ``co``, before index ``at`` or at the end), extrude (a new point at ``co`` after
         ``end`` -1 or before ``end`` 0), move (point ``indices[0]`` to ``co``, or its ``left`` / ``right``
         handle), subdivide (split the segments between the selected ``indices``, shape kept), delete, cyclic
@@ -178,11 +178,11 @@ class CurveCommands:
 
         n = self.scene.graph["nodes"].get(node)
         if n is None or n["type"] != "field_nurbs_surface":
-            raise _err(f"{node!r} is not a Field NURBS Surface")
+            raise _err(f"{node!r} is not a NURBS Surface")
         return surface_of(node, n.get("params", {}))
 
     def nurbs_points(self, node: str) -> dict:
-        """A Field NURBS Surface's control net: ``points`` [[x, y, z, weight], ...] in rows of ``nv``, its size
+        """A NURBS Surface's control net: ``points`` [[x, y, z, weight], ...] in rows of ``nv``, its size
         ``nu`` x ``nv``, orders and knots, and whether it closes on itself (then it can be solid)."""
         from .core import nurbs as NB
 
@@ -190,7 +190,7 @@ class CurveCommands:
         return {**s, "closed": NB.closes(s)}
 
     def nurbs_new(self, name: str = "surface", shape: str = "sheet") -> dict:
-        """Add a Field NURBS Surface (shown in the viewport): ``shape`` sheet, tube, sphere or torus. One undo step."""
+        """Add a NURBS Surface (shown in the viewport): ``shape`` sheet, tube, sphere or torus. One undo step."""
         if shape not in NS.SHAPES[:-1]:
             raise _err(f"shape must be one of {', '.join(NS.SHAPES[:-1])}")
         out: dict = {}
@@ -206,7 +206,7 @@ class CurveCommands:
     def nurbs_edit(self, node: str, op: str, indices: list | None = None, co: list | None = None,
                    by: list | None = None, weight: float | None = None, along: str = "u",
                    factor: float | None = None) -> dict:
-        """One edit of a Field NURBS Surface's control points (one undo step; the surface keeps its own points from
+        """One edit of a NURBS Surface's control points (one undo step; the surface keeps its own points from
         then on: shape custom). ``op``: move (``indices`` ``by`` [x, y, z], or the first of them to ``co`` and the
         others along with it), weight (``weight`` on ``indices``, above 1 pulls the surface closer; or
         their own weights times ``factor``, which keeps their ratios), insert (a new

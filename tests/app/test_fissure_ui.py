@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Simulate > Ground Fissure from This Frame."""
+"""Simulate > Ground Fissure."""
 
 import os
 

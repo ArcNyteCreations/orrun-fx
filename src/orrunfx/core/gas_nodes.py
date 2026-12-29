@@ -532,7 +532,7 @@ def _gas_advect(ctx, inputs, p):
             help="How strongly heat rises (1 = physical: ideal gas against the air)",
         ),
         "weight": ParamSpec(
-            "Smoke Weight",
+            "Buoyancy Density",
             "",
             -100.0,
             100.0,
@@ -543,7 +543,7 @@ def _gas_advect(ctx, inputs, p):
             help="How strongly density sinks (0: smoke weighs nothing)",
         ),
         "ambient": ParamSpec(
-            "Air Temperature", "K", 1.0, 5000.0, 200.0, 400.0, 1.0, 1, help="Temperature of the air round the gas"
+            "Ambient Temperature", "K", 1.0, 5000.0, 200.0, 400.0, 1.0, 1, help="Temperature of the air round the gas"
         ),
         "gravity": ParamSpec(
             "Gravity", "m/s²", -100.0, 100.0, -20.0, 20.0, 0.1, 2, vector=True, help="Down for buoyancy"

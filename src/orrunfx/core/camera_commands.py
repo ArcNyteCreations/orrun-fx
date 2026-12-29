@@ -301,7 +301,7 @@ class CameraCommands:
                 g.connect(last, "camera", node, "camera")
                 g.connect(node, "camera", cam, "camera")
 
-        self._edit(f"direct {cam}", change)
+        self._edit(f"settings of {cam}", change)
         return {"camera": cam, "nodes": chain_of(self.scene.graph, cam)}
 
     def cut_to_camera(self, camera: str, frame: int) -> dict:
@@ -346,7 +346,7 @@ class CameraCommands:
 
     # -- takes ----------------------------------------------------------------------------------------------------------
     def render_takes(self, frames: str = "", cameras: list | None = None, spp: int = 0) -> dict:
-        """Render the shot once through each camera, from one simulation: every camera with Render As Its Own Take on, or those in
+        """Render the shot once through each camera, from one simulation: every camera with Include in Render All Cameras on, or those in
         ``cameras``. Files take the output's name with the camera's added, so shot_####.exr gives shot_Wide_0001.exr. ``frames`` as in
         render_final. Returns {takes: {name: render_final's answer}}."""
         from ..camera.solve import cameras as known

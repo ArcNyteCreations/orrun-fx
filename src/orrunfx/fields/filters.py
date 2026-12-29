@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Grid filters on a field (node Field Filter) and the field health measure.
+"""Grid filters on a field (node Fillet Edges) and the field health measure.
 
 A filter samples the field on a grid aligned to the band lattice, changes the grid and stores the difference as a
 thin-band correction (the field core's ``band`` kind, 8^3 tiles near the surface), so the result is a field again and

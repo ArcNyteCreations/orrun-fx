@@ -230,12 +230,22 @@ class Spreadsheet(QWidget):
         self.pin_btn.setIcon(icon("pinned" if self.pinned else "unpinned", "text"))
         self.pinChanged.emit(self.pinned)
         if self.node:
-            self.node_label.setText(self.node + ("  (pinned)" if self.pinned else ""))
+            self.node_label.setText(self._name(self.node) + ("  (pinned)" if self.pinned else ""))
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
         if self._behind:
             self.refresh()
+
+    def _name(self, node: str) -> str:
+        from ..core import scene_objects as SO
+
+        return SO.shown_name(self.engine.scene.graph if self.engine is not None else None, node)
+
+    def _no_table(self) -> None:
+        self.model.set_geometry(None, self.cls)
+        for k, b in self.tabs.items():  # (the counts of the node before it go too)
+            b.setText(CLASS_LABELS[k])
 
     def refresh(self) -> None:
         """Re-read the node's geometry (after any scene change); hidden behind another tab, once it is shown."""
@@ -246,7 +256,7 @@ class Spreadsheet(QWidget):
             self.node = None if (node and self.engine and node not in self.engine.scene.graph["nodes"]) else node
             self.node_label.setText("No node selected")
             self.count_label.setText("")
-            self.model.set_geometry(None, self.cls)
+            self._no_table()
             self.message.setText("")
             self.stack.setCurrentWidget(self.empty)
             return
@@ -259,13 +269,13 @@ class Spreadsheet(QWidget):
         try:
             geo = self.engine.geometry(node, frame=float(self.frame))
         except CommandError as e:
-            self.model.set_geometry(None, self.cls)
-            self.node_label.setText(node)
+            self._no_table()
+            self.node_label.setText(self._name(node))
             self.count_label.setText("")
             self.message.setText(str(e))
             return
         err = self.model.set_geometry(geo, self.cls, self.group_edit.text().strip())
-        self.node_label.setText(node + ("  (pinned)" if self.pinned else ""))
+        self.node_label.setText(self._name(node) + ("  (pinned)" if self.pinned else ""))
         c = geo.counts()
         shown = len(self.model.rows_idx)
         total = c[self.cls]

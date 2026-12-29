@@ -11,7 +11,7 @@ coarser levels above, sharp-edge planes in level-0 cells) and the store is packe
 - ``edges``: per level-0 slot its range of sharp-edge records, and the records (2 or 3 planes, max or min).
 
 The Vulkan viewport (``vk/``) traces these textures on the GPU; picking marches the same bricks on the CPU. The
-mesher (``fields.mesh``) runs only for export (Field to Mesh, Blender, USD). A first quick bake (``QUICK_CELLS``
+mesher (``fields.mesh``) runs only for export (Shape to Mesh, Blender, USD). A first quick bake (``QUICK_CELLS``
 across, no edge planes, ~0.1 s) is shown at once and while a handle drags; the full bake (``VIEW_CELLS`` across with
 sharp edges) replaces it when it lands (docs/FIELD_MODELING.md "Field view"). (Was ``gl_field.py``; the OpenGL
 program was removed with the OpenGL viewport.)

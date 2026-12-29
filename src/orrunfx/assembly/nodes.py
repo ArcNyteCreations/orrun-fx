@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Field Parts node: a hull in, an assembly of closed parts on it out (docs/plans/parts-tab.md)."""
+"""The Hull Parts node: a hull in, an assembly of closed parts on it out (docs/plans/parts-tab.md)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from .build import Build, Piece, kept, place, whole
 
 
 def assembly_of(f: FieldModel | None) -> Build | None:
-    """The assembly a Field Parts node put on its field (None for any other field)."""
+    """The assembly a Hull Parts node put on its field (None for any other field)."""
     return None if f is None else f.cached("assembly", lambda: None)
 
 
@@ -95,7 +95,7 @@ _PIECES: OrderedDict[str, list] = OrderedDict()  # the pieces of the assemblies 
 _PIECES_MOST = 256
 
 
-@node("field_parts", "Field Parts", "field", "field", inputs=[Socket("field", "field")], outputs=[Socket("field", "field")],
+@node("field_parts", "Hull Parts", "field", "field", inputs=[Socket("field", "field")], outputs=[Socket("field", "field")],
       params={"parts": ParamSpec("Parts", text=True, max_len=20_000_000,
                                  help="The panels, bolts, ribs and hinges as data (the Parts workspace draws them)")},
       defaults={"parts": S.dumps(S.empty())},

@@ -27,6 +27,7 @@ from __future__ import annotations
 import copy
 import math
 import os
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -489,7 +490,7 @@ class _Builder:
         if text:
             inst.material = self.look(text, name, corners.min(0), corners.max(0), field=True, matrix=inst.matrix, like=mat)
             if '"volume":null' not in text:
-                self.notes.append(f"{name}: a filling needs a mesh; put Field to Mesh before the Material Output")
+                self.notes.append(f"{name}: a filling needs a mesh; put Shape to Mesh before the Material Output")
 
 
 def _as_dict(m) -> dict:
@@ -2301,7 +2302,7 @@ def field_items(engine, node: str, frame: float, field_cells: int = 256) -> list
 
 
 def assembly_items(f, node: str, matrix=None, colour=None, near: tuple | None = None) -> list[FieldItem] | None:
-    """The parts of a Field Parts assembly, each its own bricks in its own material; None for any other field. ``colour``:
+    """The parts of a Hull Parts assembly, each its own bricks in its own material; None for any other field. ``colour``:
     of a shape beside the parts. ``matrix`` and ``near``: where Move has them, and a frame before and after."""
     from ..assembly.view import items
 
@@ -2567,5 +2568,6 @@ def _work(argv: list[str], kept: Kept) -> int:
             RO.unclaim(made)
             kept.close()  # (before the device it is on)
             drop_card()
+            traceback.print_exc()  # (the log: what the window says is one line)
             print("RENDER_FAILED " + json.dumps({"job": i, "error": f"{type(e).__name__}: {e}"}), flush=True)
     return 1 if failed else 0

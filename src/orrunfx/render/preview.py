@@ -286,14 +286,14 @@ def _models(engine, out: dict, detail: int = 0, frame: float | None = None, focu
                     if (c := _painted(engine, k, float(at), P, N)) is not None:
                         colour = c
                     else:
-                        out["warnings"].append(f"{name}: its paint is not in this picture, because more was modelled after painting; show its Field Paint node to see it")
+                        out["warnings"].append(f"{name}: its paint is not in this picture, because more was modelled after painting; show its Paint Surface node to see it")
                     out["models"][i] = (n, P, N, cell, colour)
         except Exception as e:  # noqa: BLE001 - one broken object must not hide the others
             out["warnings"].append(f"{name} not drawn: {type(e).__name__}: {e}")
 
 
 def _bare(graph: dict) -> dict:
-    """``graph`` with every Field Paint node passing its shape through: paint never moves the surface, and baking it takes far
+    """``graph`` with every Paint Surface node passing its shape through: paint never moves the surface, and baking it takes far
     longer than this picture. The nodes keep their names, so an attached object still goes where it is carried."""
     paints = {k for k, n in graph["nodes"].items() if n["type"] == "field_paint"}
     if not paints:

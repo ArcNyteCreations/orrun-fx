@@ -18,7 +18,8 @@ from . import scene_objects as SO
 
 ORIGIN_COMMANDS = ("apply_transforms", "set_origins", "snap_objects")
 APPLY = ("location", "rotation", "scale")
-ORIGINS = ("geometry", "world", "mass")
+PLAIN = ("field_box", "field_sphere", "field_cylinder", "field_cone", "field_torus", "field_capsule")  # shapes whose lengths are their settings
+ORIGINS = ("geometry", "world", "mass", "shape_to_origin")
 SNAPS = ("grid", "world", "active")
 
 
@@ -71,7 +72,10 @@ class OriginCommands:
         from .object_commands import MOVER
 
         type_, wire = MOVER[kind]
+        middle = g.nodes[node]["params"].get("center")
         end = self._transform_node(g, node, kind, before)
+        if middle is not None and end != node and not np.allclose(g.nodes[node]["params"]["center"], middle):  # it put a plain shape in the middle of its own space
+            origin, before = np.asarray(origin, float) - before, np.zeros(3)
         link = next(e for e in g.links if e["to"] == end and e["in"] == wire)
         src, still = link["from"], np.allclose(turn, 0.0) and np.allclose(size, 1.0)
         step = src if g.nodes[src]["type"] == type_ and g.nodes[src]["params"].get("applied") and still else None
@@ -80,6 +84,8 @@ class OriginCommands:
             step = g.add_node(type_, g.unique_id(f"{src}_applied"), {"applied": True, "pivot": [float(v) for v in before]}, [x - 110.0, y + 60.0])
             if g.nodes[src].get("net"):
                 g.edit_node(step)["net"] = g.nodes[src]["net"]
+            if self._grown(g, src, float(size[0]), before):
+                size = np.ones(3)
             g.connect(src, link["out"], step, wire)
             g.connect(step, g.type_of(step).outputs[0].name, end, wire)
             g.set_param(step, "rotate", [float(v) for v in turn])
@@ -92,6 +98,37 @@ class OriginCommands:
         g.set_param(end, "rotate", [round(float(v), 9) for v in rest_turn])
         g.set_param(end, "scale", round(float(rest_size[0]), 9) if kind == "field" else [round(float(v), 9) for v in rest_size])
         return end
+
+    def _turns(self, node: str, was: dict, at: float) -> tuple[np.ndarray, ...]:
+        """Of an object whose whole turn and size are ``was`` (from object_place): what its last place step adds to the steps
+        before it, the turn and size that step is to show, and what undoes the steps before so that it can hold all of it."""
+        from .field_nodes import _euler
+        from .object_commands import _matrix
+
+        r, s = np.array(was["rotation"]), np.array(was["scale"])
+        R0, size = self._placed_before(node, at)
+        s_end = s / size
+        if np.allclose(R0, np.eye(3)):
+            r_end, back = r, np.zeros(3)
+        else:
+            r_end, back = np.array(_euler(_matrix(r) @ R0.T)), np.array(_euler(R0.T))
+        if self.scene.graph["nodes"][node].get("anim") or back.any() and not np.allclose(s_end, s_end[0]):
+            return r_end, s_end, r_end, s_end, np.zeros(3), np.ones(3)  # keys keep their numbers; a stretch can't pass a turn
+        return r_end, s_end, r, s, back, np.ones(3) / size
+
+    @staticmethod
+    def _grown(g: G.Graph, node: str, by: float, about) -> bool:
+        """Put a scale into a plain shape's own size, so a 1 m cube at scale 2 reads 2 m once that is applied; False: it has no such size."""
+        n, t = g.nodes[node], g.type_of(node)
+        if n["type"] not in PLAIN or n.get("anim") or n.get("expr") or any(e["to"] == node for e in g.links) or sum(e["from"] == node for e in g.links) > 1 or abs(by - 1.0) < 1e-12:
+            return False
+        for k, spec in t.params.items():
+            v = n["params"][k]
+            if k == "center":
+                g.set_param(node, k, [float(a + by * (x - a)) for a, x in zip(about, v, strict=True)])
+            elif spec.unit == "m":
+                g.set_param(node, k, [round(float(x) * by, 9) for x in v] if isinstance(v, (list, tuple)) else round(float(v) * by, 9))
+        return True
 
     def _keep_children(self, key: str, before: np.ndarray | None, at: float) -> None:
         """What hangs on an object whose origin or axes changed stays where it is."""
@@ -137,9 +174,9 @@ class OriginCommands:
             for key, node, kind in todo:
                 was, anchor = self.object_place(key, at), self._places(at).place(key)
                 c, L = self._origin(node, at), np.array(was["location"])
-                r, s = np.array(was["rotation"]), np.array(was["scale"])
-                turn, rest_turn = (r, np.zeros(3)) if "rotation" in which else (np.zeros(3), r)
-                size, rest_size = (s, np.ones(3)) if "scale" in which else (np.ones(3), s)
+                r_end, s_end, r, s, back, down = self._turns(node, was, at)
+                turn, rest_turn = (r_end, np.zeros(3)) if "rotation" in which else (back, r)
+                size, rest_size = (s_end, np.ones(3)) if "scale" in which else (down, s)
                 origin, place = c, L
                 if "location" in which:  # the point of the shape that is at the world's origin now
                     origin, place = c - np.linalg.solve(_matrix(rest_turn) * rest_size, L), np.zeros(3)
@@ -175,7 +212,7 @@ class OriginCommands:
     def set_origins(self, objects: list, to: str | list = "geometry", frame: float | None = None) -> dict:
         """Blender's Object > Set Origin: move the point shapes are placed, turned and scaled by, and leave the shapes where they
         are. ``to``: geometry (the middle of each one's box), mass (the middle of its volume), world (0, 0, 0), or a point
-        [x, y, z]. One undo step."""
+        [x, y, z]. shape_to_origin is the other way round: the origin stays and the shape's middle comes to it. One undo step."""
         from .commands import CommandError
         from .object_commands import _matrix, _vec
 
@@ -187,15 +224,16 @@ class OriginCommands:
             for key, node, kind in todo:
                 was, where = self.object_place(key, at), self._places(at)
                 anchor = where.place(key)
-                if to in ("geometry", "mass"):  # both are found on the shape before anything carries it
+                if to in ("geometry", "mass", "shape_to_origin"):  # both are found on the shape before anything carries it
                     P = self._mass_middle(node, at) if to == "mass" else self._middle(node, at)
                 else:
                     F = where.carried(key)
                     P = np.linalg.solve(F, [*(_vec(to, "to") if not isinstance(to, str) else np.zeros(3)), 1.0])[:3]
-                c, r, s = self._origin(node, at), np.array(was["rotation"]), np.array(was["scale"])
+                c, (_r, _s, r, s, back, down) = self._origin(node, at), self._turns(node, was, at)
                 origin = c + np.linalg.solve(_matrix(r) * s, P - np.array(was["location"]))
-                self._edit("origin", lambda g, node=node, kind=kind, v=(origin, P, r, s, c): self._remade(
-                    g, node, kind, at, turn=np.zeros(3), size=np.ones(3), origin=v[0], place=v[1], rest_turn=v[2], rest_size=v[3], before=v[4]))
+                P = np.array(was["location"]) if to == "shape_to_origin" else P
+                self._edit("origin", lambda g, node=node, kind=kind, v=(origin, P, r, s, c, back, down): self._remade(
+                    g, node, kind, at, turn=v[5], size=v[6], origin=v[0], place=v[1], rest_turn=v[2], rest_size=v[3], before=v[4]))
                 self._keep_children(key, anchor, at)
         return {"objects": [self.object_place(k, at) for k, _n, _k in todo]}
 

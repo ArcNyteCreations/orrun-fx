@@ -30,7 +30,7 @@ from ..terrain.core import MATERIALS, Terrain
 from ..terrain.shapes import MASK_SOURCES, MASK_USES, SHAPE_MODES, SHAPES, SPLINE_KINDS, TerrainError, parse_points
 from .follow_nodes import FOCUS_IN
 from .nodegraph import KEY_EXTRA, GraphError, Socket, node
-from .params import ParamSpec
+from .params import SETTING_CHOICES, ParamSpec
 
 TERRAIN_IN = Socket("terrain", "terrain")
 TERRAIN_OUT = Socket("terrain", "terrain")
@@ -54,7 +54,7 @@ def _i(label, lo, hi, soft, help=""):
 def _need(ctx, inputs, name="terrain") -> Terrain:
     t = inputs.get(name)
     if t is None:
-        raise GraphError(f"node {ctx.node_id!r}: nothing is wired into {name!r} (start with Terrain Land or a preset)")
+        raise GraphError(f"node {ctx.node_id!r}: nothing is wired into {name!r} (start with Terrain Base or a preset)")
     if not isinstance(t, Terrain):
         raise GraphError(f"node {ctx.node_id!r}: {name!r} needs a terrain wire")
     return t
@@ -97,7 +97,7 @@ _ROCK = {
     "rain_shadow": _m("Rain Shadow", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "", "How much drier it is behind mountains"),
     "wind": _m("Wind Direction", -360.0, 360.0, (0.0, 360.0), 5.0, 0, "°"),
     "m": _m("Drainage Exponent", 0.1, 1.0, (0.2, 0.8), 0.01, 2, "", "The stream power law's exponent of the water that flows: high gives few deep valleys, low many even ones"),
-    "rest": _m("Repose Angle", 0.001, 1.0, (0.01, 0.2), 0.005, 3, "", "Slope (meters a meter) gravel comes to rest on beside a small river"),
+    "rest": _m("Repose Slope", 0.001, 1.0, (0.01, 0.2), 0.005, 3, "", "Slope (meters a meter) gravel comes to rest on beside a small river"),
     "diffusion": _m("Hilltop Smoothing", 0.0, 1.0, (0.0, 0.05), 0.0005, 4, "m²/yr", "Soil creep"),
     "lake_fill": _m("Lake Fill", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "", "How fast mud fills hollows"),
     "lake_min_depth": _m("Min Lake Depth", 0.0, 10000.0, (0.2, 10.0), 0.1, 1),
@@ -110,7 +110,7 @@ _LAND_PARAMS = {
     "seed": _i("Seed", 0, 2**31 - 1, (0, 1000), "Another seed, another terrain with the same character"),
     "size": _i("Grid Size", 16, TE.MOST, (257, 2049), "The land is this many cells wide (and as many deep)"),
     "cell": _m("Cell Size", 0.1, 2000.0, (2.0, 30.0), 0.5, 1, help="Width of one cell: the finest valley erosion can cut. Cells across x this = how wide the land is"),
-    "uplift": _m("Uplift Rate", 0.0, 50.0, (0.0, 5.0), 0.05, 2, "mm/yr", "How fast the ground rises: more is higher and steeper"),
+    "uplift": _m("Mountain Growth", 0.0, 50.0, (0.0, 5.0), 0.05, 2, "mm/yr", "How fast the ground rises: more is higher and steeper"),
     "uplift_scale": _m("Uplift Scale", 50.0, 100000.0, (500.0, 20000.0), 50.0, 0, help="How far apart the highest parts are"),
     "uplift_variation": _m("Uplift Variation", 0.0, 3.0, (0.0, 2.0), 0.05, 2, "", "0: one even block; higher: mountains with low ground between"),
     "base_relief": _m("Base Relief", 0.0, 5000.0, (0.0, 1000.0), 5.0, 0, help="Height of the hills there were before anything rose or wore"),
@@ -230,7 +230,7 @@ def _terrain_spline(ctx, inputs, p):
               "soft": _m("Falloff", 0.0, 1e5, (0.0, 500.0), 0.1, 2, "", "Fade either side of the range"),
               "invert": ParamSpec("Invert", toggle=True),
               "use": ParamSpec("Use", choices=MASK_USES,
-                               help="In Terrain Land: where it rises faster, or where rock is softer; on a stage: how strong it is there"),
+                               help="In Terrain Base: where it rises faster, or where rock is softer; on a stage: how strong it is there"),
               "gain": _m("Gain", 0.0, 20.0, (0.0, 5.0), 0.1, 1, "", "How much faster it rises, or softer it is, at full mask (1: no change)"),
               "scale": _m("Noise Size", 1.0, 1e5, (20.0, 5000.0), 10.0, 0),
               "seed": _i("Noise Seed", 0, 2**31 - 1, (0, 1000)),
@@ -329,7 +329,7 @@ def _terrain_sea(ctx, inputs, p):
               "place": ParamSpec("Place", text=True, max_len=200, help="Latitude and longitude, such as 44.75, -110.64: fetched from the US Geological Survey (United States only)"),
               "wide": _m("Width", 0.0, 1e6, (0.0, 20000.0), 100.0, 0, help="How much of the survey round its middle (0: as much as there is)"),
               "center": _vec("Center", "Where its middle lies (x, y)"),
-              "lift": _m("Lower By", -1e4, 1e4, (0.0, 4000.0), 10.0, 0, help="Height above sea that becomes 0 here"),
+              "lift": _m("Height Offset", -1e4, 1e4, (0.0, 4000.0), 10.0, 0, help="Height above sea that becomes 0 here"),
               "upright": _m("Height Scale", 0.0, 20.0, (0.5, 3.0), 0.05, 2, "x", "1: true to life"),
               "edge": _m("Edge Falloff", 0.0, 0.5, (0.0, 0.4), 0.01, 2, "", "Share of it that runs into the land wired in (0: it is all there is)")},
       defaults={"path": "", "place": "", "wide": 0.0, "center": (0.0, 0.0, 0.0), "lift": 0.0, "upright": 1.0, "edge": 0.0},
@@ -364,7 +364,7 @@ def _terrain_place(ctx, inputs, p):
 
 
 @node("terrain_water", "Terrain Water", "terrain", "geometry", inputs=[TERRAIN_IN], outputs=[Socket("geometry", "geometry")],
-      params={"cell": _m("Detail", 0.0, 1000.0, (0.0, 30.0), 0.5, 1, help="Spacing of the surface's points (0: fine enough for the land's rivers); the ground itself draws the shore")},
+      params={"cell": _m("Point Spacing", 0.0, 1000.0, (0.0, 30.0), 0.5, 1, help="Spacing of the surface's points (0: fine enough for the land's rivers); the ground itself draws the shore")},
       defaults={"cell": 0.0}, summary="The land's water")  # fmt: skip
 def _terrain_water(ctx, inputs, p):
     """The surface of the land's lakes, rivers and sea, for a water material."""
@@ -431,9 +431,9 @@ def _terrain_strata(ctx, inputs, p):
               "angle": _m("Rotation", -360.0, 360.0, (0.0, 360.0), 1.0, 0, "°", "Dunes: the way the wind blows"),
               "invert": ParamSpec("Invert", toggle=True),
               "lift": _m("Height Offset", -1e5, 1e5, (-100.0, 100.0), 0.1, 1, help="Added after the height"),
-              "lowest": _m("Clamp Min", -1e5, 1e5, (-100.0, 0.0), 0.1, 1, help="The pattern never goes under this"),
-              "highest": _m("Clamp Max", -1e5, 1e5, (0.0, 100.0), 0.1, 1, help="The pattern never goes over this"),
-              "mix": ParamSpec("Blending Mode", choices=PT.MIXES, help="How it joins the ground that is there"),
+              "lowest": _m("Clipping Minimum", -1e5, 1e5, (-100.0, 0.0), 0.1, 1, help="The pattern never goes under this"),
+              "highest": _m("Clipping Maximum", -1e5, 1e5, (0.0, 100.0), 0.1, 1, help="The pattern never goes over this"),
+              "mix": ParamSpec("Combine with Existing", choices=PT.MIXES, help="How it joins the ground that is there"),
               "amount": _m("Factor", 0.0, 1.0, (0.0, 1.0), 0.01, 2, ""),
               "falloff": ParamSpec("Edge Falloff", choices=PT.FALLOFFS, help="Brings the whole ground down to Edge level at the world's border"),
               "falloff_width": _m("Falloff Width", 0.01, 1.0, (0.05, 0.5), 0.01, 2, "", "Share of the world"),
@@ -456,7 +456,7 @@ def _terrain_noise(ctx, inputs, p):
               "repeat": ParamSpec("Repeat", toggle=True, help="Lay the picture side by side for ever"),
               "edge": _m("Edge Falloff", 0.0, 0.5, (0.0, 0.5), 0.01, 2, "", "Share of the picture that fades into the ground round it"),
               "blur": _m("Blur", 0.0, 100.0, (0.0, 8.0), 0.1, 1, "px", "Smooths the steps of an 8-bit picture"),
-              "mix": ParamSpec("Blending Mode", choices=PT.MIXES, help="How it joins the ground that is there"),
+              "mix": ParamSpec("Combine with Existing", choices=PT.MIXES, help="How it joins the ground that is there"),
               "amount": _m("Factor", 0.0, 1.0, (0.0, 1.0), 0.01, 2, "")},
       defaults={"path": "", "center": (0.0, 0.0, 0.0), "width": 1000.0, "height": 100.0, "midlevel": 0.0, "angle": 0.0,
                 "repeat": False, "edge": 0.1, "blur": 0.0, "mix": "add", "amount": 1.0},
@@ -509,7 +509,7 @@ def _terrain_material(ctx, inputs, p):
 
 @node("terrain_colour", "Terrain Color", "terrain", "terrain", inputs=[TERRAIN_IN], outputs=[TERRAIN_OUT],
       params={"palette": ParamSpec("Palette", choices=CO.names(), help="Colors measured from aerial photos of a real landscape (US Geological Survey); as scanned: those of the scanned surfaces"),
-              **{m: ParamSpec(f"{m.capitalize()} x", "", 0.0, 100.0, 0.0, 2.0, 0.01, 2, vector=True, help="Red, green and blue of this material, x what they are") for m in MATERIALS}},
+              **{m: ParamSpec(f"{m.capitalize()} Multiplier", "", 0.0, 100.0, 0.0, 2.0, 0.01, 2, vector=True, help="Red, green and blue of this material, x what they are") for m in MATERIALS}},
       defaults={"palette": "rockies", **{m: (1.0, 1.0, 1.0) for m in MATERIALS}},
       summary="Colors of {palette}")  # fmt: skip
 def _terrain_colour(ctx, inputs, p):
@@ -596,7 +596,7 @@ ROCKS_IN = Socket("rocks", "field", multi=True)
 _SURFACES = {k: f"{k.capitalize()} Material" for k in MATERIALS}
 _GROUND = {
     "center": _vec("Center", "Middle of the region to build (x, y)"),
-    "size": _m("Tile Size", 1.0, 1e5, (64.0, 4096.0), 1.0, 0, help="Width of the square region built"),
+    "size": _m("Built Area", 1.0, 1e5, (64.0, 4096.0), 1.0, 0, help="Width of the square region built"),
     "cell": _m("Cell Size", 0.01, 100.0, (0.25, 30.0), 0.05, 2, help="Brick cell away from the fine ground"),
     "hero": ParamSpec("Use Detail Area", toggle=True, help="Build the ground finer and finer towards a spot (Fine at), or "
                                                        "along the camera's way when Follow Camera is wired into Focus"),
@@ -616,14 +616,14 @@ _GROUND = {
     "patches": _m("Bare Patches", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "", "Soil and stones showing through grass and sand"),
     "tint": _m("Color Variation", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "", "Large soft patches of lighter and darker ground"),
     "bands": _m("Rock Bands", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "", "Lighter and darker beds across bare sandstone, limestone and slate"),
-    "banks": _m("Dirt Round Rocks", 0.0, 5.0, (0.0, 2.0), 0.05, 2, "x", "How high earth and small stones have piled up against the foot of the rocks (0: they lie on bare ground)"),
-    "stones": _m("Stones Under Cliffs", 0.0, 5.0, (0.0, 2.0), 0.05, 2, "x", "How much has broken off and gathered at the foot of cliffs: a bank of gravel, and loose copies of the rocks wired in (0: none)"),
-    "max_bricks": _i("Brick Limit", 1000, 5_000_000, (20_000, 1_000_000), "Stops a build that would take more fine bricks than this (about 1 KB each)"),
+    "banks": _m("Dirt Around Rocks", 0.0, 5.0, (0.0, 2.0), 0.05, 2, "x", "How high earth and small stones have piled up against the foot of the rocks (0: they lie on bare ground)"),
+    "stones": _m("Talus", 0.0, 5.0, (0.0, 2.0), 0.05, 2, "x", "How much has broken off and gathered at the foot of cliffs: a bank of gravel, and loose copies of the rocks wired in (0: none)"),
+    "max_bricks": _i("Max Tiles", 1000, 5_000_000, (20_000, 1_000_000), "Stops a build that would take more fine bricks than this (about 1 KB each)"),
     **{k: ParamSpec(label, choices=("auto", *FG_MATERIALS), help="Which scanned surface it gets (auto: what the terrain is made of)") for k, label in _SURFACES.items()},
 }
 
 
-@node("terrain_to_field", "Terrain to Field Model", "terrain", "terrain", inputs=[TERRAIN_IN, FOCUS_IN, ROCKS_IN],
+@node("terrain_to_field", "Terrain Surface", "terrain", "terrain", inputs=[TERRAIN_IN, FOCUS_IN, ROCKS_IN],
       outputs=[FIELD_OUT, TERRAIN_OUT], params=_GROUND,
       defaults={"center": (0.0, 0.0, 0.0), "size": 512.0, "cell": 2.0, "hero": True, "at": (0.0, 0.0, 0.0), "near": 0.02,
                 "radius": 6.0, "depth": 1.0, "midlevel": 0.5, "fine": 1.0, "texture_size": 1.0, "crags": 1.0, "crags_size": 1.0, "relief": 0.12, "relief_size": 3.0, "patches": 0.4, "tint": 0.35, "bands": 0.6, "banks": 1.0, "stones": 1.0,
@@ -735,7 +735,7 @@ def rock_stores(f) -> list:
       summary="{rock} cliffs from {slope}")  # fmt: skip
 def _terrain_cliffs(ctx, inputs, p):
     """Breaks the terrain's steep rock into real blocks, ledges, cracks and overhangs, in 3D. Shows where the ground is
-    built finely enough to hold them (Terrain to Field Model); the map and height exports keep the plain slope."""
+    built finely enough to hold them (Terrain Surface); the map and height exports keep the plain slope."""
     return _stage(ctx, inputs, {"kind": "cliffs", **{k: p[k] for k in p}})
 
 
@@ -745,4 +745,5 @@ def terrain_of(value) -> Terrain | None:
 
 
 
+SETTING_CHOICES.update({("Preset", k): p["label"] for k, p in TP.PRESETS.items()})  # as the Add menu calls them
 KEY_EXTRA["terrain_to_field"] = lambda run, node_id: FG.textures()  # installing the scanned surfaces cooks it again

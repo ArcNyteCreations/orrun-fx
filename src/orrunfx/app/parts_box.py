@@ -7,16 +7,17 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget
+from PySide6.QtCore import QSignalBlocker
+from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
 from ..assembly import spec as S
 from ..assembly.view import COLOURS
 from ..core.params import ParamSpec
 from .draw_modes import _Box
 from .parts_mode import TOOLS, PartsMode, mm
-from .stage.components import StageButton, ui_font
+from .stage.components import StageButton
 from .stage.editbox import ScrubField
+from .tool_rows import Choice, Rows, box, rows_in, side_by_side
 
 SHOWN = 8  # findings listed at once
 MIXED = "Different"
@@ -60,14 +61,16 @@ class PartsBox(_Box):
     def __init__(self, viewport, mode: PartsMode, stage=None):
         super().__init__(viewport, stage, "stagePartsBox", 340)
         self.mode = mode
-        self.title = self.text("size.md", bold=True)
-        self.lay.addWidget(self.title)
+        self.picked = box("", "partsPicked", self)
+        self.title = self.picked.toggle
+        self.lay.addWidget(self.picked)
         self.how = self.text()
-        self.lay.addWidget(self.how)
+        self.picked.body_layout.addWidget(self.how)
         self.body = QWidget(self)
-        self.grid = QGridLayout(self.body)
-        self.grid.setContentsMargins(0, 0, 0, 0)
-        self.lay.addWidget(self.body)
+        self.body_lay = QVBoxLayout(self.body)
+        self.body_lay.setContentsMargins(0, 0, 0, 0)
+        self.sheet: QWidget | None = None  # the rows of the kind of part shown
+        self.picked.body_layout.addWidget(self.body)
         self.fields: dict[str, Any] = {}  # ScrubField or QComboBox
         self._key: tuple | None = None
         self.acts = QWidget(self)
@@ -91,99 +94,72 @@ class PartsBox(_Box):
             b.setObjectName(f"parts_{key}")
             b.clicked.connect(lambda _=False, fn=fn: fn())
             self.buttons[key] = b
-        self.lay.addWidget(self.acts)
+        self.picked.body_layout.addWidget(self.acts)
 
-        self._head("All Parts")
-        every = QWidget(self)
-        g = QGridLayout(every)
-        g.setContentsMargins(0, 0, 0, 0)
-        self.gap = self._number(g, 0, "Gap", "Between every two panels; a change moves them all", _mm("Gap", 100, 0.1, 0.0, 2), lambda v: self._all({"gap": 0.001 * v}))
-        self.fit = self._choice(g, 1, "Bolt Holes", "How much wider than the bolt its hole is",
+        rows = self._box("Parts", "partsAll")
+        self.gap = self._number(rows, "Gap", "Between every two panels; a change moves them all", _mm("Gap", 100, 0.1, 0.0, 2),
+                                lambda v: self._all({"gap": 0.001 * v}))
+        self.fit = self._choice(rows, "Bolt Holes", "How much wider than the bolt its hole is",
                                 (("close", "Close"), ("medium", "Medium"), ("free", "Free")), lambda v: self._all({"fit": v}))
-        self.lay.addWidget(every)
+        self.spacing = self._number(rows, "Bolt Spacing", "Between the bolts of Bolt All Round", _mm("Bolt Spacing", 10000, 1.0, 5.0),
+                                    lambda v: self._draw_set("spacing", 0.001 * v))
 
-        self._head("Looking")
-        look = QWidget(self)
-        g = QGridLayout(look)
-        g.setContentsMargins(0, 0, 0, 0)
-        tip = "Slides every part away from the others, and back together at the left end. The model stays as it is"
-        self._word(g, 0, "Pull Apart", tip)
-        self.apart = QSlider(Qt.Orientation.Horizontal)
+        rows = self._box("Viewport Display", "partsDisplay")
+        self.apart = self._number(rows, "Exploded View", "Slides every part away from the others, and back together at 0. The model stays as it is",
+                                  ParamSpec("Exploded View", "%", 0, 100, 0, 100, 1.0, 0), lambda v: mode.pull_apart(0.01 * v))
         self.apart.setObjectName("parts_apart")
-        self.apart.setAccessibleName("Pull Apart")
-        self.apart.setToolTip(tip)
-        self.apart.setRange(0, 100)
-        self.apart.valueChanged.connect(lambda v: mode.pull_apart(0.01 * v))
-        g.addWidget(self.apart, 0, 1)
-        self.only = StageButton("Only This", "Shows the picked parts alone, close up; again: all of them  (Numpad /)", checkable=True)
+        self.apart.changing.connect(lambda v: mode.pull_apart(0.01 * v))  # they slide with the drag
+        self.only = StageButton("Local View", "Shows the picked parts alone, close up; again: all of them  (Numpad /)", checkable=True)
         self.only.setObjectName("parts_only")
         self.only.clicked.connect(lambda _=False: mode.toggle_only())
-        g.addWidget(self.only, 1, 0)
-        self.xray = StageButton("See Through", "Hides the panels, so that the ribs and bolts behind show", checkable=True)
+        self.xray = StageButton("X-Ray", "Hides the panels, so that the ribs and bolts behind show", checkable=True)
         self.xray.setObjectName("parts_xray")
         self.xray.clicked.connect(lambda _=False: mode.through(self.xray.isChecked()))
-        g.addWidget(self.xray, 1, 1)
-        self.lay.addWidget(look)
+        rows.add("Show", side_by_side(self.only, self.xray))
 
-        self._head("Drawing")
-        draw = QWidget(self)
-        g = QGridLayout(draw)
-        g.setContentsMargins(0, 0, 0, 0)
-        self.snap = StageButton("Snap", "Pull onto edges, corners, edge middles and ribs that are near", checkable=True)
+        rows = self._box("Snapping", "partsSnapping")
+        self.snap = StageButton("Nearby Parts", "Pull onto edges, corners, edge middles and ribs that are near", checkable=True)
         self.snap.setObjectName("parts_snap")
         self.snap.clicked.connect(lambda _=False: self._draw_set("snap", self.snap.isChecked()))
-        g.addWidget(self.snap, 0, 0)
-        self.step = self._number(g, 1, "Step", "Sizes go in steps of this (0: any size)", _mm("Step", 1000, 1.0), lambda v: self._draw_set("step", 0.001 * v))
-        self.turn = self._number(g, 2, "Turn", "New panels and cuts are turned by this  ([ and ])", ANGLE, self._turn)
-        self.spacing = self._number(g, 3, "Bolt Spacing", "Between the bolts of Bolt All Round", _mm("Bolt spacing", 10000, 1.0, 5.0),
-                                    lambda v: self._draw_set("spacing", 0.001 * v))
-        self.lay.addWidget(draw)
+        rows.add("Snap To", side_by_side(self.snap))
+        self.step = self._number(rows, "Increment", "Sizes go in steps of this (0: any size)", _mm("Increment", 1000, 1.0),
+                                 lambda v: self._draw_set("step", 0.001 * v))
+        self.turn = self._number(rows, "Rotation", "New panels and cuts are turned by this  ([ and ])", ANGLE, self._turn)
 
-        self._head("Fit Check")
+        self.fit_box = box("Fit Check", "partsFit", self)
+        self.lay.addWidget(self.fit_box)
         self.fits = self.text()
         self.fits.setObjectName("partsFit")
-        self.lay.addWidget(self.fits)
+        self.fit_box.body_layout.addWidget(self.fits)
         self.rows = QWidget(self)
         self.rows_lay = QVBoxLayout(self.rows)
         self.rows_lay.setContentsMargins(0, 0, 0, 0)
         self.rows_lay.setSpacing(2)
-        self.lay.addWidget(self.rows)
+        self.fit_box.body_layout.addWidget(self.rows)
         self.fix_all = StageButton("Fix All", "Puts right everything that has one clear answer; one undo takes it back")
         self.fix_all.setObjectName("parts_fix_all")
         self.fix_all.clicked.connect(lambda _=False: mode.fix(None))
-        self.lay.addWidget(self.fix_all)
+        self.fit_box.body_layout.addWidget(self.fix_all)
+        self.lay.addStretch(1)
         self._listed: object = None
         self.hide()
 
     # -- building rows ------------------------------------------------------------------------------------------------
-    def _head(self, word: str) -> None:
-        h = self.text("size.sm", bold=True)
-        h.setText(word)
-        self.lay.addWidget(h)
+    def _box(self, title: str, keep: str) -> Rows:
+        b = box(title, keep, self)
+        self.lay.addWidget(b)
+        return rows_in(b)
 
-    def _word(self, grid: QGridLayout, row: int, word: str, tip: str) -> None:
-        lb = QLabel(word)
-        lb.setFont(ui_font("size.xs"))
-        lb.setToolTip(tip)
-        grid.addWidget(lb, row, 0)
-
-    def _number(self, grid: QGridLayout, row: int, word: str, tip: str, spec: ParamSpec, commit) -> ScrubField:
-        self._word(grid, row, f"{word}, {spec.unit}", tip)
+    def _number(self, rows: Rows, word: str, tip: str, spec: ParamSpec, commit) -> ScrubField:
         f = ScrubField(spec, 0.0, word)
         f.setToolTip(f"{tip}. {f.toolTip()}")
         f.committed.connect(commit)
-        grid.addWidget(f, row, 1)
+        rows.add(word, f, tip)
         return f
 
-    def _choice(self, grid: QGridLayout, row: int, word: str, tip: str, choices, commit) -> QComboBox:
-        self._word(grid, row, word, tip)
-        c = QComboBox()
-        for value, name in choices:
-            c.addItem(name, value)
-        c.setAccessibleName(word)
-        c.setToolTip(tip)
-        c.activated.connect(lambda _i: commit(c.currentData()))
-        grid.addWidget(c, row, 1)
+    def _choice(self, rows: Rows, word: str, tip: str, choices, commit) -> Choice:
+        c = Choice(word, choices, commit, tip)
+        rows.add(word, c, tip)
         return c
 
     # -- acting ------------------------------------------------------------------------------------------------------------
@@ -237,33 +213,31 @@ class PartsBox(_Box):
 
     # -- showing -------------------------------------------------------------------------------------------------------------
     def _rebuild(self, kind: str, more: tuple) -> None:
-        while self.grid.count():
-            it = self.grid.takeAt(0)
-            w = it.widget() if it is not None else None
-            if w is not None:
-                if isinstance(w, ScrubField):
-                    w.flush()
-                w.hide()
-                w.deleteLater()
+        if self.sheet is not None:
+            for f in self.sheet.findChildren(ScrubField):
+                f.flush()
+            self.sheet.hide()
+            self.sheet.deleteLater()
+        self.sheet = QWidget(self.body)
+        rows = Rows()
+        self.sheet.setLayout(rows)
+        self.body_lay.addWidget(self.sheet)
         self.fields = {}
-        row = 0
         for key in more:
             if key in ("width", "height"):
                 edge = 1 if key == "width" else 2
-                self.fields[key] = self._number(self.grid, row, key.title(), "From seam to seam; the neighbour's edge moves along",
+                self.fields[key] = self._number(rows, key.title(), "From seam to seam; the neighbour's edge moves along",
                                                 _mm(key.title(), 100000, 1.0, 1.0), lambda v, e=edge: self._sized(e, 0.001 * v))
             elif key == "open":
-                self.fields[key] = self._number(self.grid, row, "Open", "How far it is open; or drag it", ANGLE,
+                self.fields[key] = self._number(rows, "Open", "How far it is open; or drag it", ANGLE,
                                                 lambda v: self.mode.do("parts_open", part=self.mode.chosen("panel")[0], angle=v))
             else:
-                self.fields[key] = self._number(self.grid, row, "Opens To", "The hinge stops here", ANGLE, self._limit)
-            row += 1
+                self.fields[key] = self._number(rows, "Opens To", "The hinge stops here", ANGLE, self._limit)
         for key, word, tip, what in SETTINGS.get(kind, ()):
             if isinstance(what, ParamSpec):
-                self.fields[key] = self._number(self.grid, row, word, tip, what, lambda v, k=key, u=what.unit: self.mode.change({k: v if u == "°" else 0.001 * v}))
+                self.fields[key] = self._number(rows, word, tip, what, lambda v, k=key, u=what.unit: self.mode.change({k: v if u == "°" else 0.001 * v}))
             else:
-                self.fields[key] = self._choice(self.grid, row, word, tip, what, lambda v, k=key: self.mode.change({k: v}))
-            row += 1
+                self.fields[key] = self._choice(rows, word, tip, what, lambda v, k=key: self.mode.change({k: v}))
 
     def _limit(self, v: float) -> None:
         k = self.mode.chosen("panel")[0]
@@ -282,7 +256,7 @@ class PartsBox(_Box):
         more: tuple = ()
         if kind == "panel" and one is not None:
             more = (*(("width", "height") if len(one["corners"]) == 4 else ()), *(("open", "limit") if one["hinge"] else ()))
-        self.title.setText(m.summary() if m.picked else f"New {kind}" if kind else TOOLS[m.tool].word)
+        self.title.setText(m.summary() if m.picked else kind.title() if kind else TOOLS[m.tool].word)
         read = m.measured() if m.tool == "ruler" else None
         self.how.setText(TOOLS[m.tool].how if read is None else self._read(read))
         self.how.setVisible(bool(self.how.text()))
@@ -317,8 +291,7 @@ class PartsBox(_Box):
         self.step.set_value(1000.0 * m.set["step"])
         self.turn.set_value(m.turn)
         self.spacing.set_value(1000.0 * m.set["spacing"])
-        with QSignalBlocker(self.apart):
-            self.apart.setValue(round(100 * m.apart))
+        self.apart.set_value(round(100 * m.apart))
         self.only.setChecked(bool(m.alone))
         self.only.setEnabled(bool(m.alone or m.picked))
         self._check_rows(m, a)

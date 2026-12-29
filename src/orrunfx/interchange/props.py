@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A still prop from any file as the GLB that Field Import reads (core/import_nodes.py).
+"""A still prop from any file as the GLB that Import Model reads (core/import_nodes.py).
 
-Field Import bakes a prop's textures into surface tiles and reads glTF for it. A USD, Alembic or FBX prop is written as
+Import Model bakes a prop's textures into surface tiles and reads glTF for it. A USD, Alembic or FBX prop is written as
 a GLB once, beside the import cache, and that one is imported; it is written again when the file or a texture changes.
 """
 
@@ -20,7 +20,7 @@ from .files import parts
 from .model import Doc, Image, InterchangeError, Material, Mesh, Node, Skeleton, Skin, facing, moved, triangles
 
 VERSION = 2
-NATIVE = (".gltf", ".glb")  # Field Import reads these itself
+NATIVE = (".gltf", ".glb")  # Import Model reads these itself
 EXTS = tuple(e for e in READS if e not in NATIVE)
 PLAIN = 64  # texels a side of the flat picture a surface without a texture gets
 

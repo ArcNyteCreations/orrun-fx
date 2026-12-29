@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Field Retopo: a hand-drawn quad cage kept on a field's surface (Retopo mode draws it). docs/UV_RETOPO.md."""
+"""Retopo: a hand-drawn quad cage kept on a field's surface (Retopo mode draws it). docs/UV_RETOPO.md."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ def cage_of(node_id: str, text: str) -> dict:
     return cage
 
 
-@node("field_retopo", "Field Retopo", "field", "field", inputs=[FIELD_IN], outputs=[GEO_OUT],
+@node("field_retopo", "Retopo", "field", "field", inputs=[FIELD_IN], outputs=[GEO_OUT],
       params={"cage": ParamSpec("Cage", text=True, max_len=8_000_000,
                                 help="The drawn quads: JSON {verts: [[x, y, z], ...], faces: [[i, j, k, l], ...]}"),
               "mirror": ParamSpec("Mirror", choices=("none", "x", "y", "z"),

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """A paint stack as nodes, and back (core/paint_layer_nodes.py has the nodes).
 
-``read`` gives a Field Paint's layers as the data every ``paint_*`` command and the Paint box work on, each layer, mask
+``read`` gives a Paint Surface's layers as the data every ``paint_*`` command and the Paint box work on, each layer, mask
 and source with the ``node`` that makes it. ``write`` changes the nodes so that they make a changed stack: it keeps the
 nodes that still fit (their wires, places, keys and expressions with them), sets only what differs, adds what is new and
 removes what nothing uses any more. So a layer row and its node are one thing, whichever side is edited.
@@ -104,12 +104,12 @@ class _Reader:
 
 
 def upstream(data: dict, host: str) -> set[str]:
-    """The paint nodes that feed Field Paint ``host``."""
+    """The paint nodes that feed Paint Surface ``host``."""
     return _Reader(data).upstream(host)
 
 
 def read(data: dict, host: str) -> list:
-    """The layers of Field Paint ``host`` in graph ``data``, bottom first (a fresh copy)."""
+    """The layers of Paint Surface ``host`` in graph ``data``, bottom first (a fresh copy)."""
     return json.loads(json.dumps(_Reader(data).at(host, "layers") or ()))
 
 
@@ -523,14 +523,14 @@ def _dump(v) -> str:
 
 
 def write(g, host: str, stack: list) -> None:
-    """Make the nodes wired into Field Paint ``host`` of Graph ``g`` give ``stack``."""
+    """Make the nodes wired into Paint Surface ``host`` of Graph ``g`` give ``stack``."""
     if _changes_others(g, host, stack):
         stack = _own_copies(g, host, stack)
     _write(g, host, stack)
 
 
 def _others(g, host: str) -> list[str]:
-    """The other Field Paint nodes that some of ``host``'s paint nodes feed too."""
+    """The other Paint Surface nodes that some of ``host``'s paint nodes feed too."""
     r = _Reader(g.data)
     mine = r.upstream(host)
     return [k for k, n in g.nodes.items() if k != host and n["type"] == "field_paint" and r.upstream(k) & mine]
@@ -584,7 +584,7 @@ def _write(g, host: str, stack: list) -> None:
 
 
 def shown(layers: list, show: str, node: str) -> list:
-    """What Field Paint's ``show`` paints instead of the whole stack: ``layer``: the layer node ``node`` alone (in its
+    """What Paint Surface's ``show`` paints instead of the whole stack: ``layer``: the layer node ``node`` alone (in its
     folders); ``mask``: where it shows, white on black. The whole stack when it isn't there."""
 
     def find(items):

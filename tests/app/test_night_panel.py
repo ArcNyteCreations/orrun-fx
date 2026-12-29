@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Lighting page's Night tab: moons, stars, the real sky of a place, and the picked moon dragged in the view."""
+"""The Stars and Moons box of the World page: moons, stars, the real sky of a place, and the picked moon dragged in the view."""
 
 import os
 
@@ -34,7 +34,8 @@ def w(app):
     w._refresh_scene()
     w._stage_verb("Light")
     wait_until(lambda: w.lighting_panel.isVisible(), 60, pump=app.processEvents)
-    w.lighting_panel.tabs.setCurrentWidget(w.lighting_panel.night_tab)
+    w.toggle_drawer("World", True)
+    wait_until(lambda: w.lighting_panel.world_page.isVisible(), 60, pump=app.processEvents)
     yield w
     w.close()
 
@@ -110,7 +111,9 @@ def test_drag_the_moon_across_the_sky(app, w):
     d = shapes["size"].dots[0] - shapes["center"].dots[0]
     w._on_handle(g, "size", {"by": d.tolist()}, True)  # the rim twice as far out
     wait(lambda: abs(w.engine.get_lighting()["night"]["moons"][0]["size"] - 20.0) < 0.4)
-    w.lighting_panel.tabs.setCurrentIndex(1)  # the Lamps page: no moon in the way
+    w.toggle_drawer("Lighting", True)  # no moon in the way there
+    wait(lambda: not w.lighting_panel.world_page.isVisible())
+    w._refresh_handles()
     assert not any(isinstance(g, NH.MoonGizmo) for g in w.viewport.handles)
 
 
@@ -119,5 +122,7 @@ def test_the_page_fits_the_sidebar(app, w):
     w.engine.add_moon()
     w.lighting_panel.reload()
     app.processEvents()
-    area = t.findChild(QScrollArea)
+    area = t.parentWidget()
+    while not isinstance(area, QScrollArea):
+        area = area.parentWidget()
     assert area.widget().minimumSizeHint().width() <= area.viewport().width()

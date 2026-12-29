@@ -83,7 +83,7 @@ it touches by contact (W/(m^2 K)). At the melting point it gives up its latent h
 waits there while it sets. It thickens on the way, and what has set stays where it is and is a wall to the liquid behind.
 
 - **Liquid From Points** (`liquid_points`) turns points with mass and birth into liquid that falls in drop by drop: metal
-  that Field Melt melts (`field_pour`). The drops come in to a particle of their mass.
+  that Melt melts (`field_pour`). The drops come in to a particle of their mass.
 - `field_harden_from_sim` turns what has set into a solid part of the same mass, and a **Field Collider** with a
   temperature is a mould.
 - One Liquid Solver holds one liquid, so metal and water cannot share a scene. Set metal does not melt again, and what it

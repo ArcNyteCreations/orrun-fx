@@ -2,7 +2,7 @@
 """The terrain generator for agents, scripts and the Terrain board's Build panel (docs/TERRAIN.md).
 
 ``terrain_info`` says which terrain the scene shows and what it is; ``terrain_preview`` writes its map pictures;
-``terrain_build`` bakes a tile of it into a field model (a Terrain to Field Model node, displayed), one undo step;
+``terrain_build`` bakes a tile of it into a field model (a Terrain Surface node, displayed), one undo step;
 ``terrain_start`` lays a new land from a landform or a real place, as nodes whose every setting can be changed; ``terrain_draw``
 shapes and paints it by hand (one stroke, one undo step); ``terrain_add`` puts the sea, water, erosion or another part on it, ``terrain_remove`` takes a part away;
 ``terrain_export`` writes tiles with shared edges as EXR / PNG16 / OBJ / USD plus metadata. The terrain is the one
@@ -146,6 +146,28 @@ def _water_of(g) -> str | None:
     return next((ln["to"] for ln in g.links if ln["from"] in at and g.nodes[ln["to"]]["type"] == "terrain_water"), None)
 
 
+def _tile(land: dict) -> dict:
+    """The Tile Size and Cell Size that show a whole land."""
+    size = (int(land["size"]) - 1) * float(land["cell"])
+    return {"size": math.ceil(size), "cell": max(round(size / ACROSS, 2), 0.05)}
+
+
+def set_param(g, node: str, param: str, value) -> None:
+    """Set one setting. A Terrain Base that becomes wider or narrower takes the Terrain that showed all of it along."""
+    land = g.nodes[node] if node in g.nodes and g.nodes[node]["type"] == "terrain_macro" and param in ("size", "cell") else None
+    before = _tile(g.params_at(node, 0.0)) if land else {}
+    g.set_param(node, param, value)
+    if not land:
+        return
+    seen, after = {node}, _tile(g.params_at(node, 0.0))
+    while more := {ln["to"] for ln in g.links if ln["from"] in seen and ln["in"] == "terrain"} - seen:
+        seen |= more
+    for k in seen:
+        if g.nodes[k]["type"] == "terrain_to_field" and all(abs(float(g.params_at(k, 0.0)[p]) - v) < 1e-6 for p, v in before.items()):
+            for p, v in after.items():
+                g.set_param(k, p, v)
+
+
 def _drain(g, surface: str) -> None:
     """Take a water surface away, with the look only it wears."""
     gone = {surface}
@@ -251,7 +273,7 @@ class TerrainCommands:
                       node: str | None = None, channels: bool = True, fine: float = 0.0, at: list | None = None,
                       follow_camera: bool = False, follow_view: bool = False) -> dict:
         """Bake a size x size metre tile of the terrain round center (x, y) into a field model with bricks of
-        ``cell`` metres (the Build panel's Tile size and Far detail), and display it. Makes a Terrain to Field Model
+        ``cell`` metres (the Build panel's Tile size and Far detail), and display it. Makes a Terrain Surface
         node named terrain_build fed by the terrain, or updates it. ``fine`` (metres, 0: off) builds the ground down to that
         cell round ``at`` (x, y; default the centre), with loose rocks of the land's own stone, or with ``follow_camera`` along the shot camera's whole way (a Follow
         Camera node, which then keeps up with the camera by itself); ``follow_view`` builds it where the app's view stops too.
@@ -280,7 +302,7 @@ class TerrainCommands:
 
         def change(g):
             if BUILD_NODE in g.nodes and g.nodes[BUILD_NODE]["type"] != "terrain_to_field":
-                raise CommandError(f"a node named {BUILD_NODE!r} is not a Terrain to Field Model node")
+                raise CommandError(f"a node named {BUILD_NODE!r} is not a Terrain Surface node")
             if BUILD_NODE not in g.nodes:
                 pos = g.nodes[nid].get("pos", [0.0, 0.0])
                 g.add_node("terrain_to_field", BUILD_NODE, params, pos=[pos[0] + 220.0, pos[1]])
@@ -309,7 +331,11 @@ class TerrainCommands:
                 pos = g.nodes[BUILD_NODE].get("pos", [0.0, 0.0])
                 k = g.add_node("rock_preset", g.unique_id("loose_rocks"), {"preset": stones, "count": 4, "variants": 4, "detail": 1.0}, pos=[pos[0] - 220.0, pos[1] + 280.0])
                 g.connect(k, "field", BUILD_NODE, "rocks")
+            from . import scene_objects as SO
+
+            SO.adopt(g, g.data.get("display"))  # what was shown alone stays in the scene
             g.set_flag(BUILD_NODE, "display", True)
+            SO.adopt(g, BUILD_NODE)  # and so does the land when something else is picked
 
         self._edit(f"build terrain {size:g} m at {cell:g} m", change)
         return {"node": BUILD_NODE, "terrain": nid, **params}
@@ -342,7 +368,7 @@ class TerrainCommands:
         return {**made, "name": label}
 
     def rough_ground(self, node: str, frame: float = 0.0, graph: dict | None = None):
-        """What a Terrain to Field Model node shows while its ground is still being built: the whole tile coarsely, as a FieldModel; None when
+        """What a Terrain Surface node shows while its ground is still being built: the whole tile coarsely, as a FieldModel; None when
         there is no need for it. For the live view only: nothing of it is kept as the node's result."""
         from . import nodegraph as G
         from .terrain_nodes import rough_field
@@ -450,8 +476,8 @@ class TerrainCommands:
                 g.set_flag(made, "display", True)
                 out["build"] = made
 
-        what = TP.PRESETS[preset]["label"] if preset else "a real place"
-        self._edit(f"start from {what}", change)
+        what = TP.PRESETS[preset]["label"] if preset else "from a real place"
+        self._edit(f"add terrain {what}", change)
         return out
 
     def terrain_draw(self, tool: str, points: list, size: float = 200.0, strength: float | None = None, soft: float = 0.7, on: str = "", erase: bool = False) -> dict:

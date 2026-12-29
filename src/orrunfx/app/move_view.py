@@ -67,21 +67,23 @@ def carrier(win, key: str) -> str | None:
     return node if node and win.ops.graph["nodes"][node]["type"] in TYPES else None
 
 
+def start_button(win) -> QPushButton:
+    """The button that makes a shape travel to a point."""
+    b = QPushButton("Animate to Point…")
+    b.setObjectName("moveStart")
+    b.setToolTip("Click where it should end up, and it travels there along a path you can bend. It sets off at the frame on screen and takes 2 seconds,\n"
+                 "which you can change here afterwards")
+    b.clicked.connect(lambda: win.ops.start("move", travel=True))
+    return b
+
+
 def section(win, key: str):
-    """The sidebar's Animate to Point section of a shape: its settings, or the button that starts one."""
+    """The sidebar's Animate to Point section of a shape that travels: its settings."""
     from .main_window import NODE_OWNER
     from .widgets import PropPanel
 
     panel = PropPanel("Animate to Point")
-    node = carrier(win, key)
-    if node is None:
-        b = QPushButton("Pick Point")
-        b.setObjectName("moveStart")
-        b.setToolTip("Click where it should end up, and it travels there along a path you can bend. It sets off at the frame on screen and takes 2 seconds,\n"
-                     "which you can change here afterwards")
-        b.clicked.connect(lambda: win.ops.start("move", travel=True))
-        panel.body_layout.addWidget(b)
-        return panel
+    node = carrier(win, key) or ""
     n = win.engine.get_node(node)
     specs = M.PARAMS
     win._rows(panel, n["type"], NODE_OWNER + node, win._values_now(node, n["params"]), [k for k in FIRST if k in specs], specs)

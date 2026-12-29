@@ -179,7 +179,7 @@ def _plant(G, S, p, ctx):
 
 @geo_node("plant_change", "Edit Plant", options={"setting": pick("Setting", SETTINGS, "leaf.length", "Which of its numbers. A last number is the level of branch or the place in a list"),
           "how": pick("Mode", ("set to", "times", "plus"), "times"), "value": num("Value", 1.0, -1e6, 1e6, (0.0, 2.0), dec=4), "colour": vec("Color", (0.1, 0.2, 0.05), help="For settings that are colors", soft=(0.0, 1.0), lo=0.0),
-          "word": text("Word", "", "For settings that are a choice, such as leaf.outline", 60)},
+          "word": text("Choice", "", "For settings that are a choice, such as leaf.outline", 60)},
           geos=(PLANT,), outs=(PLANT,), category="plants", cls="geometry", summary="{setting} {how} {value}")  # fmt: skip
 def _change(G, S, p, ctx):
     """Changes one setting of a plant. The value can be animated or come from an expression, and nodes can follow each other."""
@@ -244,7 +244,7 @@ def blend(a: Species, b: Species, t: float, name: str = "") -> Species:
 
 
 @geo_node("plant_trim", "Trim Plant", options={"cuts": text("Cuts", "", "Balls cut out of it, as JSON [[x, y, z, radius], ...] in the plant's own meters (the Trim brush writes them)", 2_000_000),
-          "below": num("Browse Height", 0.0, 0.0, 100.0, (0.0, 3.0), "m", "A browse line: leaves and twigs lower than this are gone"), "above": num("Max Height", 0.0, 0.0, 1000.0, (0.0, 30.0), "m", "0: not topped")},
+          "below": num("Min Height", 0.0, 0.0, 100.0, (0.0, 3.0), "m", "A browse line: leaves and twigs lower than this are gone"), "above": num("Max Height", 0.0, 0.0, 1000.0, (0.0, 30.0), "m", "0: not topped")},
           geos=(PLANT,), outs=(PLANT,), category="plants", cls="geometry", summary="Trimmed")  # fmt: skip
 def _trim(G, S, p, ctx):
     """Cuts branches away by hand, at a browse line or at the top. A plant that competes for light fills the gap."""

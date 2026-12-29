@@ -110,7 +110,7 @@ def to_hardware(f: FieldModel, *, resolution: int = 128, attach="back", collisio
         share[rigid] = share.get(rigid, 0.0) + float(areas[owner == s].sum())
     material = max(share, key=share.get) if share else "steel"
     if not share:
-        notes.append("no Field Material on the piece: steel assumed")
+        notes.append("no Physical Material on the piece: steel assumed")
     from ..cloth.materials import RIGIDS
 
     own = RIGIDS[material].look  # untagged shapes wear the piece's own material's look

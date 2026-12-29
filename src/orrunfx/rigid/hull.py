@@ -36,7 +36,7 @@ def _mass(v: np.ndarray, tri: np.ndarray):
     return float(vol), com, np.trace(second) * np.eye(3) - second
 
 
-def _thin(p: np.ndarray, count: int) -> np.ndarray:
+def thinned(p: np.ndarray, count: int) -> np.ndarray:
     """``count`` corners spread over a finer hull: each new one is the furthest from those already kept."""
     keep = [int(np.argmax(np.linalg.norm(p - p.mean(0), axis=1)))]
     d = np.linalg.norm(p - p[keep[0]], axis=1)
@@ -54,7 +54,7 @@ def convex_hull(points: np.ndarray, corners: int = MAX_CORNERS) -> Hull:
     h = ConvexHull(p)
     p = p[np.sort(h.vertices)]
     if len(p) > corners:
-        p = _thin(p, corners)
+        p = thinned(p, corners)
     h = ConvexHull(p)
     tri = h.simplices.copy()
     nrm = h.equations[:, :3]

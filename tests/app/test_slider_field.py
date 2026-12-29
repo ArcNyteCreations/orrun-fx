@@ -107,3 +107,24 @@ def test_a_choice_shows_names_and_gives_keys(app):
     assert box.key() == "linear" and box.currentText() == "Linear"
     box.put("catmull_rom")
     assert box.key() == "catmull_rom" and "_" not in box.currentText()
+
+
+def test_the_text_over_the_track_still_drags_the_slider(app):
+    """Until Qt placed the text beside the track it lay over it, and a drag there moved a third as far (testers, round ten)."""
+    from orrunfx.app.main_window import ScrubSpinBox
+
+    s = ScrubSpinBox()
+    s.setRange(0.0, 1.0)
+    s.setSingleStep(0.01)
+    s.setValue(0.35)
+    s.resize(227, 24)
+    SF.slider(s, 0.0, 1.0)
+    s.show()
+    track = SF.split(s.rect(), s)[0]
+    x = round(SF.knob_x(track, 0.35))
+    line = s.lineEdit()
+    line.setGeometry(s.rect())
+    QTest.mousePress(line, Qt.MouseButton.LeftButton, pos=QPoint(x, 12))
+    QTest.mouseMove(line, QPoint(x + 50, 12))
+    QTest.mouseRelease(line, Qt.MouseButton.LeftButton, pos=QPoint(x + 50, 12))
+    assert abs(s.value() - 0.35 - 50 / track.width()) < 0.05

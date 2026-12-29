@@ -26,6 +26,7 @@ from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
+from ..core import object_commands as OC
 from ..core import scene_objects as SO
 from ..rig import solve as K
 from ..rig import spec as S
@@ -38,7 +39,7 @@ GIZMO_PX = 46.0  # hinge arc radius on screen
 RULER_MAX = 0.6  # m of a slider's ruler drawn when it has no limits
 PICK_PX = 18.0
 PART_TINTS = ("rig.part.0", "rig.part.1", "rig.part.2", "rig.part.3", "rig.part.4", "rig.part.5")
-RIG_NOTE = ("Rig mode · 1 Build 2 Pose 3 Weights · E bone (drag: chain) · click parts, B bind · J joint at a pin · "
+RIG_NOTE = ("Rig mode · 1 Edit 2 Pose 3 Weights · E bone (drag: chain) · click parts, B bind · J joint at a pin · "
             "drag to pose · I key · F IK/FK · A auto bind · P physical · Tab: Object mode")  # fmt: skip
 KIND_ITEMS = (("hinge", "Hinge"), ("slider", "Slider"), ("ball", "Ball"), ("fixed", "Fixed"), ("screw", "Screw"),
               ("spring", "Spring"))  # fmt: skip
@@ -92,6 +93,8 @@ class RigMode(QObject, BoneTools):
         self.active = False
         self.rig_node: str | None = None
         self.pose_node: str | None = None
+        self.thing: str | None = None  # the object in Rig mode; its Rig and Pose nodes are made by the first tool that needs them
+        self._then = None  # the tool that waits for them
         self.joint: str | None = None  # the picked joint
         self.parts: list[str] = []  # the picked parts
         self.came_with: list[str] = []  # the objects picked when Rig mode began
@@ -104,6 +107,7 @@ class RigMode(QObject, BoneTools):
         self.drag: dict | None = None  # {joint, press, start, value, kind}
         self.info: dict = {}
         self.T: dict = {}
+        self.x_mirror = False  # X-Axis Mirror (rig_bones.py)
         self.pie = None
         self.overlay: RigOverlay | None = None
         self._entering = False
@@ -144,7 +148,8 @@ class RigMode(QObject, BoneTools):
 
     # -- entering and leaving --------------------------------------------------------------------------------
     def enter(self) -> bool:
-        """Rig mode on the displayed field: its Rig and Pose nodes, made if it has none. False if refused."""
+        """Rig mode on the displayed field. False if refused. Opening it changes nothing in the scene: Rig and Pose nodes are made by the
+        first tool that needs them (``ready``)."""
         g = self.engine.scene.graph
         n = g.get("display")
         whole, inside = SO.of_node(g, n), SO.parents(g)
@@ -176,9 +181,14 @@ class RigMode(QObject, BoneTools):
             if self.engine.field(n, frame=self.frame()) is None:
                 return refuse(f"{self.win.ops.label(n)} is not a solid shape, so it takes no joints. Rig mode works on shapes from Add > Shape")
             self.rig_node = self.pose_node = None
-            self._entering = True
-            self.win.send_args("rig_add", {"node": n})
+            self._entering = False
+        self._then = None
+        self.thing = SO.of_node(g, n)
         self.active = True
+        plain = self.plain_node()
+        down = next((lk["to"] for lk in g.get("links", []) if lk["from"] == plain and g["nodes"][lk["to"]]["type"] == "rig"), None)
+        if self.rig_node is None and (down is not None or g["nodes"][plain]["type"] in ("rig", "rig_pose")):
+            self.rig_node, self.pose_node = self.engine._rig_nodes(down or plain)  # rigged, and moved after it
         if self.overlay is not None:
             self.overlay.setGeometry(self.view.rect())
             self.overlay.show()
@@ -191,13 +201,24 @@ class RigMode(QObject, BoneTools):
         )
         return True
 
+    def ready(self, then) -> bool:
+        """Whether the model has its Rig and Pose nodes. If not they are made now, and ``then`` runs once they are there."""
+        if self.rig_node and self.pose_node:
+            return True
+        self._then = then
+        if not self._entering and self.active and (node := self.end_node()):
+            self._entering = True
+            self.win.send_args("rig_add", {"node": node})
+        return False
+
     def leave(self) -> None:
         self.active = False
+        self._then = None
         self.placing = False
         self.drag = None
         self.hover = None
         self.bone_placing, self.bone_head, self.stroke, self.bone_drag = False, None, None, None
-        self.bone_wanted, self.bone_single, self.bone_why = False, False, ""
+        self.bone_more, self.bone_why = False, ""
         if self.overlay is not None:
             self.overlay.hide()
         self._note(False)
@@ -249,13 +270,13 @@ class RigMode(QObject, BoneTools):
         if self.bone and self.joint in (None, self.bone):
             c = self.chain_of(self.bone)
             mode = f" · {self.chains()[c]['mode'].upper()}" if c else ""
-            return f"bone {self.bone}{mode}"
+            return f"{self.bone}{mode}"
         if self.joint:
             j = self.joint_spec(self.joint)
             return f"{S.WORDS.get(j['kind'], j['kind']) if j else ''} {self.joint}".strip()
         if self.parts:
             return f"{len(self.parts)} part{'s' if len(self.parts) != 1 else ''}: {', '.join(self.parts[:3])}"
-        return self.info.get("story", "Rig") if self.joints() else "No joints yet"  # (the box says what to do about it)
+        return self.info.get("story", "Rig") if self.joints() else "Not rigged yet"  # (the box says what to do about it)
 
     def joints(self) -> list[dict]:
         return list(self.info.get("joints") or [])
@@ -276,13 +297,55 @@ class RigMode(QObject, BoneTools):
 
     # -- geometry of the gizmos ---------------------------------------------------------------------------------
     def _project(self, pts) -> tuple[np.ndarray, np.ndarray]:
-        v = self.view
-        return v.project(pts)
+        v, C = self.view, self._carry()
+        return v.project(np.asarray(pts, float) @ C[:3, :3].T + C[:3, 3])
+
+    def root(self) -> str | None:
+        """The rigged model's node, or the model's own while it has no rig."""
+        return self.pose_node or self.plain_node()
+
+    def end_node(self) -> str | None:
+        """The last node of the object in Rig mode (of the one it was joined into)."""
+        g, key = self.engine.scene.graph, self.thing
+        inside = SO.parents(g)
+        while key in inside:
+            key = inside[key]
+        n = SO.end_of(g, key) if key is not None else g.get("display")
+        return n if n in g.get("nodes", {}) else None
+
+    def plain_node(self) -> str | None:
+        """The node a rig would go after: the object's last one, before the steps that say where it is."""
+        g, n = self.engine.scene.graph, self.end_node()
+        nodes = g.get("nodes", {})
+        while n is not None and OC.is_place(nodes[n]) and (up := next((lk["from"] for lk in g.get("links", []) if lk["to"] == n), None)):
+            n = up
+        return n
+
+    def _carry(self) -> np.ndarray:
+        """Where the object's own steps (its location, its keys) take the rigged model at this frame: bones and joints are kept in the
+        model's own space."""
+        from ..core import attach as AT
+
+        scene = self.engine.scene
+        g, end = scene.graph, scene.graph.get("display")
+        root = self.root()
+        if root in g["nodes"] and end != root and end in g["nodes"] and root in AT.chain(g, end):
+            return AT.moved_after(g, root, end, self.frame(), float(scene.settings.fps))
+        return np.eye(4)
+
+    def _ray(self, pos: QPointF) -> tuple[np.ndarray, np.ndarray]:
+        """The view ray under ``pos`` in the rigged model's own space."""
+        o, d = (np.asarray(v, float) for v in self.view._ray(pos))
+        C = self._carry()
+        A = np.linalg.inv(C[:3, :3])
+        d = A @ d
+        return A @ (o - C[:3, 3]), d / np.linalg.norm(d)
 
     def _unit_px(self, at: np.ndarray) -> float:
         v = self.view
         _, z = self._project(at[None])
-        return float(max(z[0], 1e-6) * 2.0 * math.tan(0.5 * v.camera.fov) / v.view_height())
+        size = abs(float(np.linalg.det(self._carry()[:3, :3]))) ** (1.0 / 3.0)
+        return float(max(z[0], 1e-6) * 2.0 * math.tan(0.5 * v.camera.fov) / v.view_height()) / max(size, 1e-9)
 
     def gizmo(self, j: dict) -> dict | None:
         """World points of a joint's gizmo: ``centre``, ``wedge`` (limit range), ``needle`` (two points),
@@ -357,13 +420,13 @@ class RigMode(QObject, BoneTools):
 
     # -- picking parts and features -------------------------------------------------------------------------------
     def _pick(self, pos: QPointF, mode: str) -> str | None:
-        f = self.engine.field(self.pose_node, frame=self.frame()) if self.pose_node else None
+        f = self.engine.field(self.root(), frame=self.frame()) if self.root() else None
         if f is None:
             return None
         from ..fields import select as SEL
         from ..fields.model import FieldError
 
-        o, d = self.view._ray(pos)
+        o, d = self._ray(pos)
         try:
             return SEL.pick(f, o, d, mode).name
         except (FieldError, KeyError, ValueError):
@@ -378,7 +441,7 @@ class RigMode(QObject, BoneTools):
     def parts_there(self) -> list[str]:
         """The parts of the model in Rig mode, which joints go between."""
         try:
-            f = self.engine.field(self.pose_node, frame=self.frame()) if self.pose_node else None
+            f = self.engine.field(self.root(), frame=self.frame()) if self.root() else None
         except Exception:  # noqa: BLE001 - it does not cook: the status says so
             return []
         return [] if f is None else list(f.shapes())
@@ -390,19 +453,21 @@ class RigMode(QObject, BoneTools):
             head = f"{self.bone_why}. " if self.bone_why else ""
             if self.bone_head is not None:
                 return f"{head}Now click where the bone ends (Esc: stop)"
+            if self.bone:
+                return f"{head}Click where the next bone ends: it starts at {self.bone}'s tail (Esc: stop)"
             return f"{head}Drag along the parts for a bone in each, or click where one bone starts and then where it ends (Esc: stop)"
         if self.placing:
             return f"Now click the edge, pin or face {self.win.ops.label(self.parts[0])} turns on (Esc: stop)"
         if len(parts) == 1:
-            more = "press Join Parts to make one model of it and the others" if self.can_join() else "add another shape first (Add > Shape)"
-            return f"{ops.label(self.pose_node)} is one part, and a joint goes between two: {more}"
+            more = "press Join Parts first" if self.can_join() else "add another shape first"
+            return f"Press Bone and click along {ops.label(self.root()).split(' · ')[0]} to give it bones. For a hinge or another joint between parts, {more}"
         if not self.parts:
-            return "No joints yet: click the part that moves, or press Bone and drag along the parts"
+            return "Not rigged yet: click the part that moves, or press Bone and drag along the parts"
         return f"Now press J, then click the edge or pin {self.win.ops.label(self.parts[0])} turns on"
 
     def model(self) -> str | None:
         """The object in Rig mode, whatever is picked now."""
-        key, inside = SO.of_node(self.engine.scene.graph, self.pose_node), SO.parents(self.engine.scene.graph)
+        key, inside = SO.of_node(self.engine.scene.graph, self.root()), SO.parents(self.engine.scene.graph)
         while key in inside:
             key = inside[key]
         return key
@@ -432,7 +497,7 @@ class RigMode(QObject, BoneTools):
 
     def rig_parts(self) -> None:
         """Rig Parts: fit the ready wheel set or a saved part to this model, or save this one's joints."""
-        if not self.rig_node:
+        if not self.ready(self.rig_parts):
             return
         try:
             parts = self.engine.rig_part_list()["parts"]
@@ -459,8 +524,10 @@ class RigMode(QObject, BoneTools):
 
     def bind(self) -> None:
         """B: the picked parts become one body (named after the first part, or the body it is already in)."""
-        if not self.parts or not self.rig_node:
+        if not self.parts:
             self.win.notice("Click the parts that move together first (Shift adds), then B", 4000)
+            return
+        if not self.ready(self.bind):
             return
         body = self.body_of_part(self.parts[0]) or self.parts[0]
         have = (self.info.get("bodies") or {}).get(body, [])
@@ -469,8 +536,10 @@ class RigMode(QObject, BoneTools):
 
     def parent(self) -> None:
         """Ctrl+P: hang the picked parts on another. With several picked, the last one is offered first, as their parent."""
-        if not self.parts or not self.rig_node:
+        if not self.parts:
             self.win.notice("Click the part to hang on another first; Shift+click the other one", 5000)
+            return
+        if not self.ready(self.parent):
             return
         kids, last = self.parts[:-1], self.parts[-1]
 
@@ -502,6 +571,8 @@ class RigMode(QObject, BoneTools):
         self.parts = self.parts or self._picked_parts()
         if not self.parts:
             self.win.notice("Pick the part to hang first (click it), then J and click its pin, seam or face", 5000)
+            return
+        if not self.ready(self.start_place):
             return
         self.placing = True
         self.win.notice(
@@ -577,15 +648,17 @@ class RigMode(QObject, BoneTools):
         if name == "rig_add" and isinstance(result, dict) and self._entering:
             self._entering = False
             self.rig_node, self.pose_node = result.get("rig"), result.get("pose")
-            if self.bone_wanted and self.active:
-                (self.add_single_bone if self.bone_single else self.start_bone)()
+            then, self._then = self._then, None
+            if then is not None and self.active:
+                self.refresh()
+                then()
         if name == "rig_joint" and isinstance(result, dict):
             j = result.get("joint") or {}
             self.joint = j.get("id", self.joint)
             if self.active and j.get("child"):
                 on = "the base" if j.get("parent") in (None, S.WORLD) else self.named(j["parent"])
                 more = f", and {', '.join(self.named(b) for b in result['rehung'])} on it" if result.get("rehung") else ""
-                self.win.notice(f"{self.named(j['child'])} turns on {on}{more}. Drag it in Pose (2) to try", 7000)
+                self.win.notice(f"{self.named(j['child'])} turns on {on}{more}. Switch to Pose (2) and drag it to try", 7000)
         if name == "rig_parent" and isinstance(result, dict) and self.active:
             kids = ", ".join(self.named(b) for b in result["children"])
             on = result["parent"]
@@ -594,7 +667,9 @@ class RigMode(QObject, BoneTools):
         if name in ("rig_bone", "rig_chain") and isinstance(result, dict):
             made = result.get("chain") or result.get("bones") or []
             if made:
-                self.bone, self.joint = made[-1], None
+                self.bone, self.joint = made[0 if name == "rig_bone" else -1], None  # (a bone's twin on the other side comes after it)
+                if name == "rig_bone" and self.bone_more:  # as in Blender's E: the next click goes on from its tail
+                    self.bone_placing, self.bone_more = True, False
             self._say_bound(result.get("bound") or {}, "1 bone" if len(result.get("bones") or []) == 1 else f"{len(result.get('bones') or [])} bones")
         if name == "rig_bind_auto" and isinstance(result, dict):
             self._say_bound(result.get("bound") or {}, "")
@@ -607,7 +682,10 @@ class RigMode(QObject, BoneTools):
         if not self.active:
             return
         g = self.engine.scene.graph
-        if self.pose_node and self.pose_node not in g.get("nodes", {}):  # undone or deleted: back to Object mode
+        if self.pose_node and self.pose_node not in g.get("nodes", {}):  # its rig was undone, or it was deleted
+            self.rig_node = self.pose_node = None
+            self.refresh()
+        if self.root() is None:  # nothing left to rig: back to Object mode
             self.win.edit_mode.set_mode("object")
             return
         if name == "rig_part_save" and isinstance(result, dict):
@@ -625,23 +703,28 @@ class RigMode(QObject, BoneTools):
             self.win.notice(f"{text}{names if len(bound) < 5 else f'{len(bound)} parts'} now {'move' if len(bound) > 1 else 'moves'} with "
                             f"{'them' if len(set(v['bone'] for v in bound.values())) > 1 else next(iter(bound.values()))['bone']}", 7000)
         elif made:
-            self.win.notice(f"{made} made, holding nothing yet: the parts there already move with a joint or a bone. Remove that first (click it, X), "
-                            "or pick a bone and click its parts in Weights (3)", 9000)
+            self.win.notice(f"{made} added, but it moves nothing yet. Click the shape it should move in Weights (3)", 9000)
         else:
             self.win.notice("Every part has its bone already. To change one: pick a bone, then click the part", 6000)
 
     def on_failed(self, message: str) -> None:
         if message.startswith("rig_add") and self._entering:
             self._entering = False
-            self.win.edit_mode.set_mode("object")
+            self._then = None
 
     # -- drawing -------------------------------------------------------------------------------------------------
+    _tags: list = []  # where this picture's labels are
+    _told: set = set()  # the bodies that have one
+
     def paint(self, p: QPainter, w: int, h: int) -> None:
         if not self.active:
             return
+        self._tags = []
         p.setPen(QPen(col("rig.frame", 0.6), 2))
         p.setBrush(Qt.BrushStyle.NoBrush)
         self.view.mode_frame(p)
+        p.setClipRect(self.view.below_header(), Qt.ClipOperation.IntersectClip)  # bones and labels ran through the header's buttons
+        self._told = set()
         if self.tool == "weights":
             self.paint_weights(p)
         elif self.labels:
@@ -771,7 +854,10 @@ class RigMode(QObject, BoneTools):
             pts = self._xy(K.apply(self._T(b), c)[None])
             if not pts:
                 continue
-            sel = any(x in self.parts for x in parts)
+            if not self.view.below_header().contains(pts[0]):  # out of the picture: its label stood at the edge, pointing at nothing
+                continue
+            sel = any(x in self.parts for x in parts) or b == self.bone
+            self._told.add(b)
             box = self._tag(p, f"{self.named(b)} · {rides.get(b, 'free')}", pts[0], live=False, swatch=PART_TINTS[i % len(PART_TINTS)],
                       strong=sel)  # fmt: skip
             if b in moved_by:
@@ -786,9 +872,12 @@ class RigMode(QObject, BoneTools):
         sw = 12 if swatch else 0
         tw = fm.horizontalAdvance(text) + 12 + (sw + 4 if sw else 0)
         th = fm.height() + 6
-        vx, vy, vw, vh = self.view.view_rect()
+        vx, vy, vw, vh = self.view.below_header().getRect()
         x = min(max(vx + 4.0, at.x() + 10), vx + vw - tw - 4)
         y = min(max(vy + 4.0, at.y() - th - 6), vy + vh - th - 4)
+        while (hit := next((r for r in self._tags if r.intersects(QRectF(x, y, tw, th))), None)) is not None and hit.bottom() + 2 + th < vy + vh:
+            y = hit.bottom() + 2  # labels never lie on each other: this one goes under
+        self._tags.append(QRectF(x, y, tw, th))
         p.fillRect(QRectF(x, y, tw, th), col("bg.panel"))
         p.setBrush(Qt.BrushStyle.NoBrush)  # the outline only: a brush left by the last shape would cover the text
         p.setPen(QPen(col("rig.frame") if strong else col("border.strong"), 1.5 if strong else 1))
@@ -856,6 +945,8 @@ class RigMode(QObject, BoneTools):
             elif self.placing or self.bone_placing:
                 self.placing = self.bone_placing = False
                 self.bone_head = None
+            elif self.bone_more:
+                self.bone_more = False
             else:
                 self.joint, self.parts, self.bone = None, [], None
             self.refresh()
@@ -890,9 +981,12 @@ class RigMode(QObject, BoneTools):
         elif k == Qt.Key.Key_I:
             self.key()
         elif k in (Qt.Key.Key_R, Qt.Key.Key_G) and not e.modifiers() & Qt.KeyboardModifier.AltModifier:  # not the whole object
-            self.win.notice("Drag the bone to turn it (2 Pose)", 5000)
             if self.tool != "pose":
                 self.set_tool("pose")
+            if k == Qt.Key.Key_R:
+                self.turn_bone()
+            else:
+                self.win.notice("A bone is posed by turning it: R, or drag it", 5000)
         elif k == Qt.Key.Key_R:
             self.clear("rotation")
         elif k == Qt.Key.Key_G:

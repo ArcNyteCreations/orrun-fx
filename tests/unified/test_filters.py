@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Field Filter and field health (docs/plans/modeling-build.md acceptance 3 and 6)."""
+"""Fillet Edges and field health (docs/plans/modeling-build.md acceptance 3 and 6)."""
 
 import numpy as np
 import pytest

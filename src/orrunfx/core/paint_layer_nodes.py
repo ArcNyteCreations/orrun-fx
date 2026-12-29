@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Paint as nodes: every paint layer, folder, mask, generator and texture is a node (painter phase 2).
 
-Three wire types, all of them recipes (plain data), so wiring costs nothing until Field Paint cooks:
+Three wire types, all of them recipes (plain data), so wiring costs nothing until Paint Surface cooks:
 
 - ``layers``: a stack, bottom first. A layer node takes the layers below it and adds itself on top, so a stack is a
   chain of nodes and its order is the order of the wires. A folder also takes the layers inside it.
 - ``mask``: where a layer shows. A mask node takes the mask before it and combines with it (``op``).
 - ``texture``: a value or colour for every point of the surface (noise, marks, an image, words, a blend of two).
 
-A cook gives the same dicts ``orrunfx.paint`` reads from a version 1 Field Paint, each with the ``node`` that made it
+A cook gives the same dicts ``orrunfx.paint`` reads from a version 1 Paint Surface, each with the ``node`` that made it
 (``paint.graph`` finds the node of a layer that way; ``paint.graph.plain`` takes it out again before anything is
 painted or hashed).
 """
@@ -27,7 +27,7 @@ TEX_OUT = Socket("texture", "texture")
 TYPES = ("layers", "mask", "texture")  # the wire types of this file
 BLENDS = ("normal", "multiply", "add", "subtract", "screen", "overlay", "detail")
 OPS = ("multiply", "add", "subtract", "max", "min", "replace")
-BIG = 20_000_000  # characters: as Field Paint's stack
+BIG = 20_000_000  # characters: as Paint Surface's stack
 
 # a fill's channels: name -> (label, a colour or direction (3 numbers), the value a new one starts with, min, max, unit)
 CHANNELS: dict[str, tuple] = {
@@ -40,7 +40,7 @@ CHANNELS: dict[str, tuple] = {
     "emission": ("Emission", True, (0.0, 0.0, 0.0), 0.0, 1e6, ""),
     "opacity": ("Transparency", False, 1.0, 0.0, 1.0, ""),
     "coat": ("Coat", False, 0.0, 0.0, 1.0, ""),
-    "anisotropy": ("Anisotropy", False, 0.0, 0.0, 1.0, ""),
+    "anisotropy": ("Anisotropic", False, 0.0, 0.0, 1.0, ""),
     "tangent": ("Anisotropy Direction", True, (1.0, 0.0, 0.0), -1.0, 1.0, ""),
 }
 
@@ -196,7 +196,7 @@ _FILTER = {"filter": ParamSpec("Filter", choices=("blur", "sharpen", "warp", "le
            "size": ParamSpec("Size", "m", 1e-6, 100.0, 0.0005, 0.1, 0.001, 4, help="Blur and sharpen: how far it spreads"),
            "amount": ParamSpec("Amount", "", 0.0, 1000.0, 0.0, 4.0, 0.05, 2, help="Sharpen: how strong"),
            "push": ParamSpec("Push", "m", 0.0, 100.0, 0.0, 0.1, 0.001, 4, help="Warp: how far it moves paint"),
-           "scale": ParamSpec("Warp Size", "m", 1e-6, 10_000.0, 0.0005, 0.5, 0.001, 4), "octaves": ParamSpec("Octaves", "", 1, 12, 1, 8, 1, 0, integer=True),
+           "scale": ParamSpec("Warp Size", "m", 1e-6, 10_000.0, 0.0005, 0.5, 0.001, 4), "octaves": ParamSpec("Detail", "", 1, 12, 1, 8, 1, 0, integer=True),
            "seed": ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True),
            "in_low": ParamSpec("Input Min", min=-1e6, max=1e6, soft_min=0.0), "in_high": ParamSpec("Input Max", min=-1e6, max=1e6, soft_min=0.0),
            "gamma": ParamSpec("Gamma", "", 0.01, 100.0, 0.1, 4.0, 0.01, 2),
@@ -243,7 +243,7 @@ _DIR: dict[str, Any] = dict(min=-1.0, max=1.0, step=0.01, vector=True)
 _M: dict[str, Any] = dict(unit="m", min=-10_000.0, max=10_000.0, soft_min=-1.0, soft_max=1.0, step=0.001, decimals=4)
 _SIZE: dict[str, Any] = dict(unit="m", min=1e-6, max=10_000.0, soft_min=0.0005, soft_max=0.5, step=0.001, decimals=4)
 _SEED = ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True)
-_OCT = ParamSpec("Octaves", "", 1, 12, 1, 8, 1, 0, integer=True, help="How many finer copies are added")
+_OCT = ParamSpec("Detail", "", 1, 12, 1, 8, 1, 0, integer=True, help="How many finer copies are added")
 
 
 def mask_extras(m: dict, levels: bool) -> dict:
@@ -426,9 +426,9 @@ def _noise(p) -> dict:
     return {"scale": float(p["scale"]), "octaves": int(p["octaves"]), "roughness": float(p["roughness"]), "seed": int(p["seed"])}
 
 
-_tex("tex_value", "Value", "value", {"value": ParamSpec("Value", vector=True, min=-1e6, max=1e6, soft_min=0.0, soft_max=1.0)},
+_tex("tex_value", "Paint Value", "value", {"value": ParamSpec("Value", vector=True, min=-1e6, max=1e6, soft_min=0.0, soft_max=1.0)},
      {"value": (0.5, 0.5, 0.5)}, lambda c, i, p: {"value": num3(p["value"])}, "One value or color (linear ACEScg).")
-_tex("tex_noise", "Noise", "noise", {**_NOISE, **_RANGE}, {**_NOISED, **_RANGED},
+_tex("tex_noise", "Paint Noise", "noise", {**_NOISE, **_RANGE}, {**_NOISED, **_RANGED},
      lambda c, i, p: {"noise": _noise(p), **_range(p)}, "3D fractal noise between two values.")
 _tex("tex_bump", "Noise Bump", "bump",
      {"scale": _NOISE["scale"], "octaves": _OCT, "strength": ParamSpec("Strength", "", 0.0, 100.0, 0.0, 1.0, 0.01, 3), "seed": _SEED},
@@ -509,7 +509,7 @@ _tex("tex_hue", "Hue/Saturation", "tex",
      {"hue": 0.0, "saturation": 1.0, "brightness": 1.0},
      lambda c, i, p: {"tex": {"op": "hue", "a": _in(i, "a", 0.5), **{k: float(p[k]) for k in ("hue", "saturation", "brightness")}}},
      "Turn a texture's hue and change its saturation and brightness.", ("a",))
-_tex("tex_ramp", "Color Ramp", "tex",
+_tex("tex_ramp", "Paint Color Ramp", "tex",
      {"low": ParamSpec("Color at 0", vector=True, min=0.0, max=1e6, soft_min=0.0), "middle": ParamSpec("Middle Color", vector=True, min=0.0, max=1e6, soft_min=0.0),
       "high": ParamSpec("Color at 1", vector=True, min=0.0, max=1e6, soft_min=0.0), "at": ParamSpec("Middle Position", "", 0.001, 0.999, 0.0, 1.0, 0.01, 3)},
      {"low": (0.0, 0.0, 0.0), "middle": (0.5, 0.5, 0.5), "high": (1.0, 1.0, 1.0), "at": 0.5},
@@ -522,18 +522,18 @@ _tex("tex_warp", "Warp", "tex",
      lambda c, i, p: {"tex": {"op": "warp", "a": _in(i, "a", 0.5), "amount": float(p["amount"]), "scale": float(p["scale"]),
                               "octaves": int(p["octaves"]), "seed": int(p["seed"])}},
      "Pushes a texture about by noise, in 3D, so it stays seamless.", ("a",))
-_tex("tex_cells", "Voronoi", "tex",
+_tex("tex_cells", "Paint Voronoi", "tex",
      {"scale": _NOISE["scale"], "kind": ParamSpec("Type", choices=("distance", "edges", "cells")),
       "random": ParamSpec("Randomness", **_01), "seed": _SEED},
      {"scale": 0.02, "kind": "distance", "random": 1.0, "seed": 0},
      lambda c, i, p: {"tex": {"op": "cells", "scale": float(p["scale"]), "kind": p["kind"], "random": float(p["random"]), "seed": int(p["seed"])}},
      "3D cells: spots (distance), cracks (edges) or a random shade a cell.")
-_tex("tex_math", "Math", "tex",
+_tex("tex_math", "Paint Math", "tex",
      {"op": ParamSpec("Operation", choices=("add", "subtract", "multiply", "divide", "min", "max", "power", "absolute", "step")),
       "value": ParamSpec("B", min=-1e6, max=1e6, soft_min=0.0)}, {"op": "multiply", "value": 1.0},
      lambda c, i, p: {"tex": {"op": "math", "do": p["op"], "a": _in(i, "a", 0.5), "b": _in(i, "b", float(p["value"]))}},
      "Arithmetic on two textures, or a texture and a number.", ("a", "b"))
-_tex("tex_position", "Position", "tex",
+_tex("tex_position", "Paint Position", "tex",
      {"scale": ParamSpec("Scale", "m", 1e-6, 1e6, 0.01, 10.0, 0.01, 3), "origin": ParamSpec("Origin", vector=True, **_M)},
      {"scale": 1.0, "origin": (0.0, 0.0, 0.0)},
      lambda c, i, p: {"tex": {"op": "position", "scale": float(p["scale"]), "origin": [float(x) for x in p["origin"]]}},

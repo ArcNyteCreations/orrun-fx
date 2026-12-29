@@ -97,7 +97,7 @@ The table says when each part came in. A later row may take away what an earlier
 | 51 | Plate armor ([ARMOR.md](ARMOR.md)): `characters[].armor` (a ready armor's name and the choices made: metals, finishes, shapes, pieces changed or left out) |
 | 52 | The old particle fluid (SPH) is gone: `fluids` and the Fluid Block and Fluid Solver nodes. Water is `liquid_bodies` |
 | 54 | `characters[].output` is gone: a character is always drawn as its mesh, its splat skin was taken out. Its skin follows the skeleton, or is simulated flesh (`tier` "tissue"); the older skin and fat simulation is gone, and `flesh` settings of other tiers are dropped (53 was never used) |
-| 55 | Only files of the build's own format open. Gone with the upgrades: the settings that kept older files playing as saved (`cloth_groups`, `cloth_unified`, `cloth_unified_hung`, `sims_together`, `open_water`, `tight_beds`), `gas_domains[].advection`, `node_layout`, the Euler `blend` of characters, paint kept as data in a Field Paint node (`stack`), and every earlier version of a node |
+| 55 | Only files of the build's own format open. Gone with the upgrades: the settings that kept older files playing as saved (`cloth_groups`, `cloth_unified`, `cloth_unified_hung`, `sims_together`, `open_water`, `tight_beds`), `gas_domains[].advection`, `node_layout`, the Euler `blend` of characters, paint kept as data in a Paint Surface node (`stack`), and every earlier version of a node |
 | 56 | A character's rig (`characters[].limits`, `characters[].rig`), its controls' channels and bone constraints. `rig` holds only what was set: which hands and feet lead, `constraints`, `ik`, `groups`, `solo`, `weights`, `skin_shapes`, `drivers`, `creature`, `bones` (what a bone takes, bendy settings) and `curves` (runs of bones bent by points). Channels: `ik:`, `stretch:`, `breath:`, `constraint:`, `shape:`, `bendy:<joint>.<setting>`, `curve:<id>.<point>.<axis>`; see [POSING.md](POSING.md) |
 | 57 | Terrain nodes in place: *Terrain Base* is *Terrain Land* with new settings (`size` in cells of the land itself, `gravel`, `floors`, `beds`, uneven rock and rain; `levels` and `thermal_iterations` are gone), *Terrain Detail Erode* is *Terrain Erosion* (`terrain_erode`), shapes and splines got `cover`, `levels` (heights) and `hard`; new are *Terrain Sculpt*, *River*, *Sea* and *Real Place* |
 | 58 | Stones on skin and marble in it ([PATTERNS.md](PATTERNS.md)): `characters[].hide` (the pattern's name and the choices made: areas, sizes, copied stones, single stones changed, marble) |
@@ -110,6 +110,7 @@ The table says when each part came in. A later row may take away what an earlier
 | 66 | Bolts and nails hold metal sheets ([DESTRUCTION.md](DESTRUCTION.md)): `joints[].diameter` |
 | 67 | `settings.device` is gone: it chose where NVIDIA Warp ran, and nothing uses Warp any more |
 | 68 | Extra samples for glass alone: render option `glass_samples` (0: off) |
+| 69 | The scene's frame range: `settings.frame_start` and `settings.frame_end` (0: as long as its keys and simulation) |
 
 ## Node versions
 

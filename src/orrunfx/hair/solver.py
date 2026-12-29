@@ -100,9 +100,9 @@ class FibreParams:
     youngs_scale: float = 1.0  # multiply every kind's Young's modulus (art direction)
     hair_contact: ContactParams | None = None  # hair touching hair (grid volume and friction); None = off
     air: float = 0.0  # real air drag from each fibre's thickness and density (1 = real air, 0 = off; ``drag``
-    # is the older art-directed pull, used by the Fiber Solver node)
+    # is the older art-directed pull, used by the Hair Dynamics node)
     # still fibres sleep (skip their solve) until their root, the body, gravity or wind moves
-    # (docs/SPARSE_SOLVERS.md). Off here so older Fiber Solver nodes (version 1) stay exactly as they were.
+    # (docs/SPARSE_SOLVERS.md). Off here so older Hair Dynamics nodes (version 1) stay exactly as they were.
     sleep: bool = False
     sleep_speed: float = 1.0e-3  # m/s: every point slower than this counts as still
     wind_wake: float = 0.05  # m/s: a sleeper wakes when the gas wind at any of its points changes by more

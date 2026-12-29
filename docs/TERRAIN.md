@@ -68,7 +68,7 @@ chain never works the land out again.
 | Terrain Cover | Rock, scree, dirt, grass or sand where a map says, over what Auto Material chose |
 | Terrain Scatter | Places rocks (wire Rock or Rock Preset nodes in) or marks places for anything else, a pure function of world position |
 | Follow Camera | Keeps the finest ground along the shot camera's way (wire it into the field model's Focus) |
-| Terrain to Field Model | Bakes a region into bricks with its materials, fine ground near the camera, cliffs and scattered rocks |
+| Terrain Surface | Bakes a region into bricks with its materials, fine ground near the camera, cliffs and scattered rocks |
 
 Features (shapes, splines, masks) wire into the Land or Preset node's *features* input; a mask also wires into a
 stage's *mask* input to limit it.

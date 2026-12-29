@@ -64,7 +64,7 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 | Location | Transform | Partial | `position` on most kinds, `center` on gas sources, `lo`/`hi` on domains. Not one field for all kinds. Home: Transform tray. |
 | Rotation (Euler XYZ) | Transform | Partial | `rotation` exists on breakable and metal_sheet only. Home: Transform tray. |
 | Rotation mode (quaternion, axis angle, Euler orders) | Transform | Missing | Home: Transform tray, a small mode switch. |
-| Scale | Transform | Partial | `scale` on breakable, `size` on metal_sheet, Transform and Field Transform nodes. No scale on rigid_box. |
+| Scale | Transform | Partial | `scale` on breakable, `size` on metal_sheet, Transform and Transform Shape nodes. No scale on rigid_box. |
 | Dimensions | Transform | Partial | `half_extents` is the box size. Home: Transform tray. |
 | Lock location, rotation, scale | Transform | Missing | Matters once a universal transform exists. Home: Transform tray, a lock icon per axis. |
 | Delta location, rotation, scale | Delta Transform | Missing | Low value without a universal transform. Home: Transform tray, collapsed group. |
@@ -78,13 +78,13 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 | Collection specials (instance, exclude) | Collections | Missing | Same as above. |
 | Light linking, shadow linking | Light Linking | Have | Visibility tray: Lit by, Shadows from. |
 | Shadow terminator settings | Shading | Missing | Renderer setting. Home: Visibility tray. |
-| Shading: shade smooth, auto smooth angle | Shading | Different | A field has no facets. Mesh export smoothing is set at Field to Mesh. |
+| Shading: shade smooth, auto smooth angle | Shading | Different | A field has no facets. Mesh export smoothing is set at Shape to Mesh. |
 
 ### 2.2 Instancing, motion paths, custom properties
 
 | Blender property | Blender panel | Status | Orrastra note and home |
 | --- | --- | --- | --- |
-| Instancing: none, vertices, faces | Instancing | Different | Array, Radial Array, Copy to Points, Scatter, Field Copy to Points nodes. Home: Instancing tray as shortcuts that make those nodes. |
+| Instancing: none, vertices, faces | Instancing | Different | Array, Radial Array, Copy to Points, Scatter, Copy to Points nodes. Home: Instancing tray as shortcuts that make those nodes. |
 | Instancing: collection | Instancing | Missing | Needs collections. Composition references are the nearest thing. |
 | Align to vertex normal, scale by face size | Instancing | Partial | Copy to Points can use point attributes. Unverified for normals. |
 | Motion paths: calculate, range, step, display | Motion Paths | Missing | The Curves editor shows channels, not 3D paths. Home: Motion paths tray, drawn in the shot. |
@@ -118,7 +118,7 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 | Texture space | Viewport Display | Field needed | A field texture space: the box (or projection frame) that procedural and painted textures map through, kept with the field so it moves and deforms with it. Home: Materials tray. |
 | Shadow | Viewport Display | Partial | Lit mode draws shadows scene-wide. |
 | In front | Viewport Display | Missing | X-ray view mode is planned, scene-wide. Home: Viewport display tray. |
-| Display as (bounds, wire, solid, textured) | Viewport Display | Partial | Field Views node shows a field as mesh, splats, points or strands. Home: Viewport display tray for the same choice per object. |
+| Display as (bounds, wire, solid, textured) | Viewport Display | Partial | Shape Views node shows a field as mesh, splats, points or strands. Home: Viewport display tray for the same choice per object. |
 | Bounds (box, sphere, cylinder...) | Viewport Display | Missing | Home: Viewport display tray. |
 | Object colour | Viewport Display | Have | Color view: own colours, per object or per solver. |
 
@@ -130,12 +130,12 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 | --- | --- | --- |
 | Mesh: vertex groups | Different | Groups exist on geometry nodes (point, vertex, prim groups, `docs/GEOMETRY.md`). Fields use named shape parts. Home: Data tray. |
 | Mesh: shape keys | Missing | No blend shapes on objects. Characters have sliders and muscle keys. Home: Data tray (Animate bench). |
-| Mesh: UV maps | Partial | UVs are made by Field Quad Remesh (F6), with your own seams (`uv_seam_add`) and a packing check (`uv_report`); the UV layout box in Retopo mode (U). No hand UV moves. (docs/UV_RETOPO.md) |
+| Mesh: UV maps | Partial | UVs are made by Quad Remesh (F6), with your own seams (`uv_seam_add`) and a packing check (`uv_report`); the UV layout box in Retopo mode (U). No hand UV moves. (docs/UV_RETOPO.md) |
 | Mesh: colour attributes | Different | Paint layers on bricks. |
 | Mesh: attributes, face maps, normals | Partial | Geometry attributes and Spreadsheet exist. Custom normals: Not needed (a polygon shading repair; field normals are exact). |
-| Mesh: remesh, texture space | Different / Field needed | Field to Mesh and Quad Remesh. Texture space: Field needed (see Viewport Display). |
-| Curve and surface (NURBS, Bezier, poly) | Partial | Field Spline (Bezier, poly and NURBS with weights, order and knots, handles, radius, tilt, taper, twist, circle/rect/custom profiles) drawn in Curve mode; Field NURBS Surface (sheet, tube, sphere, torus or your own net, exact distance), its points edited in Curve mode (docs/CURVES.md). Trimmed surfaces and NURBS file exchange Missing. |
-| Curve geometry (extrude, bevel, taper, fill) | Partial | Field Profile extrudes or revolves an outline. |
+| Mesh: remesh, texture space | Different / Field needed | Shape to Mesh and Quad Remesh. Texture space: Field needed (see Viewport Display). |
+| Curve and surface (NURBS, Bezier, poly) | Partial | Spline (Bezier, poly and NURBS with weights, order and knots, handles, radius, tilt, taper, twist, circle/rect/custom profiles) drawn in Curve mode; NURBS Surface (sheet, tube, sphere, torus or your own net, exact distance), its points edited in Curve mode (docs/CURVES.md). Trimmed surfaces and NURBS file exchange Missing. |
+| Curve geometry (extrude, bevel, taper, fill) | Partial | Profile to Shape extrudes or revolves an outline. |
 | Text object | Missing | No 3D text. Undecided whether needed. |
 | Metaball | Different | Fields blend shapes with smooth Boolean. Not a gap. |
 | Light: point, sun, spot, area | Partial | `Light` in `look/` (watts, metres, degrees). The Light verb is "not ready yet" and there is no light object in the Lens. Home: Light bench, Data tray. |
@@ -149,7 +149,7 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 | Volume: grids, render, display | Partial | Gas and pyro write NanoVDB and VDB export. Import of a VDB as an object: Unverified. |
 | Armature: bones, bone collections, display, inverse kinematics | Partial | Rig mode has bones, chains, mirror, IK and FK. Bone collections and display options Missing. Home: Rig bench, Data tray. |
 | Armature: pose library | Partial | `char_rig_save_pose` and `char_rig_apply_pose` for characters. |
-| Lattice | Have | Field Lattice Deform (Bezier FFD of a field, docs/FIELD_MODELING.md "Deforms"). |
+| Lattice | Have | Lattice Deform (Bezier FFD of a field, docs/FIELD_MODELING.md "Deforms"). |
 | Point cloud | Partial | Geometry points and splats. Splats are import and export only. |
 | Curves (hair) | Have | Hair, fur and groom (`HAIR.md`). Home: Groom bench. |
 | Speaker | Different | Sound engine (`AUDIO.md`, `SOUND.md`) with sound materials. |
@@ -165,9 +165,9 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Blender modifier | Status | Orrastra equivalent |
 | --- | --- | --- |
 | Armature | Have | Rig bind (`rig_bind`, `rig_bind_auto`), soft weights. |
-| Array | Have | Field Array (a count, or as many as fit a length), Field Radial Array (a full ring or part of one), Array node. |
+| Array | Have | Array (a count, or as many as fit a length), Radial Array (a full ring or part of one), Array node. |
 | Bevel | Have | `field_bevel`, Bevel edit tool; `field_bevel_all` for every edge, round or flat; Edit Bevel changes any of them later. |
-| Boolean | Have | Field Boolean (never fails), Boolean sculpt brush; Draw Cut stays live like BoxCutter. |
+| Boolean | Have | Boolean (never fails), Boolean sculpt brush; Draw Cut stays live like BoxCutter. |
 | Build | Missing | No build-up animation. Home: Animate bench. |
 | Cast | Missing | |
 | Cloth | Have | Garments, our own solver (`CLOTH.md`). |
@@ -175,8 +175,8 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Corrective Smooth | Missing | |
 | Curve (deform along curve) | Missing | |
 | Data Transfer | Partial | `rig_weight_transfer` only. |
-| Decimate | Different | Field to Mesh target face count, Quad Remesh. |
-| Displace | Have | Field Texture Displace (noise or an image), Field Surface Pattern, Offset, sculpt stamps. |
+| Decimate | Different | Shape to Mesh target face count, Quad Remesh. |
+| Displace | Have | Displace (noise or an image), Surface Pattern, Offset, sculpt stamps. |
 | Dynamic Paint | Missing | |
 | Edge Split | Not needed | Repairs smoothed polygon shading. A field's hard edges are in its shape. |
 | Explode | Partial | Fracture and breakable objects (`DESTRUCTION.md`). |
@@ -184,40 +184,40 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Hook | Missing | |
 | Laplacian Deform | Missing | |
 | Laplacian Smooth | Missing | Smooth sculpt brush is the nearest. |
-| Lattice | Have | Field Lattice Deform. |
+| Lattice | Have | Lattice Deform. |
 | Mask | Partial | Blast node with groups. |
 | Mesh Cache | Unverified | Cache and USD import exist (`CACHE_FORMATS.md`). |
 | Mesh Deform | Missing | |
 | Mesh Sequence Cache (Alembic, USD) | Built | File Geometry node: USD, Alembic, glTF and FBX files that move along the timeline (`INTERCHANGE.md`). USD layers and references: `COMPOSITION.md`. |
 | Mesh to Volume | Different | A field already is a volume. |
-| Mirror | Have | Field Mirror (any plane, across another object, either side kept), sculpt mirror. |
+| Mirror | Have | Mirror (any plane, across another object, either side kept), sculpt mirror. |
 | Multiresolution | Different | Brick resolution. Sculpt works on bricks. |
 | Geometry Nodes | Have | Graph, zones, attributes, scatter. Bundles and closures are "Add" in `FEATURE_PARITY.md`. |
 | Normal Edit | Not needed | Polygon shading repair. |
 | Ocean | Partial | Add > Ocean: a simulated piece of open sea with the sea drawn round it (`LIQUID.md`). Setting by setting: `LIQUID.md` "Against Blender". |
 | Particle Instance | Partial | Copy to Points. |
 | Particle System | Partial | Particle nodes (`Step Particles`, source, attract, collide, kill). |
-| Remesh | Have | Field Quad Remesh (F6). |
-| Screw | Have | Field Profile with revolve. |
-| Shrinkwrap | Have | Field Shrinkwrap (onto a target field, with an offset). |
-| Simple Deform (twist, bend, taper, stretch) | Have | Field Simple Deform; Field Wave too. |
-| Skin | Different | Field Curve tubes, creature fields. |
+| Remesh | Have | Quad Remesh (F6). |
+| Screw | Have | Profile to Shape with revolve. |
+| Shrinkwrap | Have | Shrinkwrap (onto a target field, with an offset). |
+| Simple Deform (twist, bend, taper, stretch) | Have | Simple Deform; Wave too. |
+| Skin | Different | Curve to Tube tubes, creature fields. |
 | Smooth | Partial | Smooth brush. |
 | Soft Body | Partial | MPM jelly, cloth pressure. No dedicated soft body solver. |
-| Solidify | Have | Field Shell, Offset. |
+| Solidify | Have | Solidify, Offset. |
 | Subdivision Surface | Partial | Cage subdivision with crease weights (opt-in cage). Fields are smooth already. |
 | Surface (for Dynamic Paint) | Not planned | |
 | Surface Deform | Missing | |
 | Triangulate | Different | Export step. |
 | UV Project, UV Warp | Missing | Home: Data tray (UV). |
 | Volume Displace | Missing | |
-| Volume to Mesh | Have | Field to Mesh. |
+| Volume to Mesh | Have | Shape to Mesh. |
 | Warp | Missing | |
 | Wave | Missing | |
 | Vertex Weight Edit, Mix, Proximity | Partial | Rig weight tools (`rig_weights`, `rig_weight_probe`). |
 | Weighted Normal | Not needed | Polygon shading repair. |
-| Weld | Partial | Merge By Distance in Edit mode; Glue node. Different: Field Weld Bead and Field Spot Weld make real weld geometry (docs/WELDING.md). |
-| Wireframe | Missing | Could be a Field Shell with Surface Pattern. |
+| Weld | Partial | Merge By Distance in Edit mode; Glue node. Different: Weld Bead and Spot Weld make real weld geometry (docs/WELDING.md). |
+| Wireframe | Missing | Could be a Solidify with Surface Pattern. |
 | Grease Pencil modifiers (31 types: Armature, Array, Build, Color, Dash, Envelope, Hook, Lattice, Length, Lineart, Mirror, Multiply, Noise, Offset, Opacity, Outline, Shrinkwrap, Simplify, Smooth, Subdivide, Texture, Thickness, Time, Tint, Weight Angle, Weight Proximity) | Undecided | Depends on Grease Pencil. |
 
 ### 3.3 Physics
@@ -288,7 +288,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Principled BSDF (base colour, roughness, metallic, IOR, subsurface, transmission, coat, sheen, emission) | Have | `look.Material` uses Blender's input names. OpenPBR in `look/openpbr.py`. Home: Materials tray. |
 | Skin: subsurface, specular, coat, sheen, thin film on a character | Have | Skin nodes ([SKIN.md](characters/SKIN.md)); Blender has no tone, freckle or mole controls. Missing: anisotropic rotation, subsurface anisotropy. |
 | Material library by physical name | Have | `LIBRARY` (cotton, leather, steel, concrete, glass, skin). Better than Blender here. |
-| Per-part material on a model | Have | Field Material node. |
+| Per-part material on a model | Have | Physical Material node. |
 | Material slots on an object | Different | Per-part materials. |
 | Shader node graph (custom shaders) | Have | Material Output and the look nodes in the Graph ([VALUES.md](VALUES.md)). |
 | Shader nodes: input, texture, colour, vector, converter, shader mixes | Have | One node or setting for each; the list is `tests/data/blender_nodes.txt`. |
@@ -339,7 +339,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | --- | --- | --- |
 | Object mode | Have | Select, move, add, delete, outliner (Find). Multi-select Missing. |
 | Edit mode (mesh) | Different | Edit mode on fields, with an opt-in poly cage (`EDIT_MODE.md`). Model bench. |
-| Edit mode (curve, surface, lattice, metaball, text) | Partial | Curve mode edits Field Splines (docs/CURVES.md). Surface, metaball, text Missing; lattice is a node param. |
+| Edit mode (curve, surface, lattice, metaball, text) | Partial | Curve mode edits Splines (docs/CURVES.md). Surface, metaball, text Missing; lattice is a node param. |
 | Sculpt mode | Partial | Built (`SCULPT_MODE.md`), but the Sculpt verb is "not ready yet" in `stage/window.py`. Sculpt bench. |
 | Vertex paint | Different | Colour layers on bricks. |
 | Weight paint | Partial | `rig_weight_paint`, soft weights. Rig verb "not ready yet". |
@@ -459,7 +459,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Curve nodes (resample, fill, fillet, trim, to mesh) | Missing | |
 | Point and instance nodes | Have | Scatter, Copy to Points, Array. |
 | Volume nodes | Partial | NanoVDB nodes (`FEATURE_PARITY.md`). Mesh-to-volume Different. |
-| Material nodes | Partial | Field Material. |
+| Material nodes | Partial | Physical Material. |
 | Texture nodes | Have | Texture nodes on `value` wires. |
 | Utilities (math, vector, rotation, compare, switch, random) | Partial | Expressions language (`clamp`, `lerp`, `fit`, `smoothstep`). No math nodes. |
 | Zones (simulation, repeat, for each) | Have | `docs/NODE_GRAPH.md` zones. |
@@ -544,7 +544,7 @@ is built for shaders: the Graph gets shader nodes as another node group.
 | Custom properties | Custom props tray | Reuses promoted parameters. |
 | Light and camera objects | Light bench, Data tray | Data already in `look/`; UI is the gap. |
 | Shader graph | Graph full view, Materials tray | Largest single gap. Reuse `look.Material` as the default node. |
-| Modifier-like deformers (Bend, Twist, Taper, Lattice, Hook, Shrinkwrap, Warp, Wave) | Nodes / Modifiers tray, node group "Deform" | Field Transform already gives the rigid case. |
+| Modifier-like deformers (Bend, Twist, Taper, Lattice, Hook, Shrinkwrap, Warp, Wave) | Nodes / Modifiers tray, node group "Deform" | Transform Shape already gives the rigid case. |
 | Constraints beyond joints | Constraints tray | Built on the rig joint solver. |
 | NLA, shape keys, keying sets, onion skin | Animate bench | Dope Sheet gets an NLA mode. |
 | Force field types | Physics tray, Simulate bench | More nodes next to Wind, Vortex. |

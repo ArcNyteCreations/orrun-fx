@@ -56,19 +56,19 @@ mesher), `orrunfx/core/field_nodes.py` (the nodes).
 
 | Kind | Nodes |
 | --- | --- |
-| Shapes | Field Box (corner radius), Field Sphere, Field Cylinder (edge radius), Field Cone, Field Torus, Field Capsule, Field Half Space |
-| Combine | Field Boolean: union, subtract, intersect; seam sharp, round (fillet), chamfer or smooth, with a radius. Field Groove: panel lines along a guide field |
-| Change | Field Transform (move, rotate, uniform scale), Field Mirror, Field Array, Field Radial Array, Field Shell, Field Offset, Field Surface Pattern (knurl, ripples, bumps) |
-| Output | Field to Mesh: closed polygons with point `N` and prim `shape`, `shape_id` |
+| Shapes | Cube (corner radius), Sphere, Cylinder (edge radius), Cone, Torus, Capsule, Half Space |
+| Combine | Boolean: union, subtract, intersect; seam sharp, round (fillet), chamfer or smooth, with a radius. Groove: panel lines along a guide field |
+| Change | Transform Shape (move, rotate, uniform scale), Mirror, Array, Radial Array, Solidify, Offset, Surface Pattern (knurl, ripples, bumps) |
+| Output | Shape to Mesh: closed polygons with point `N` and prim `shape`, `shape_id` |
 
-Every shape has a centre and a rotation (degrees about X, then Y, then Z), and its sizes in metres. Field Boolean
+Every shape has a centre and a rotation (degrees about X, then Y, then Z), and its sizes in metres. Boolean
 takes one field in **A** and any number in **B**; each B is combined with the result in turn, so every cutter
 gets its own seam. With nothing in B it passes A through.
 
 Field nodes have display and template flags like geometry nodes: the viewport and the Spreadsheet show a quick
-64-cell mesh of the field (made once per change). Field to Mesh is where the final resolution is chosen.
+64-cell mesh of the field (made once per change). Shape to Mesh is where the final resolution is chosen.
 
-### Field to Mesh
+### Shape to Mesh
 
 | Parameter | Meaning |
 | --- | --- |
@@ -88,10 +88,10 @@ would need over 60 million samples near the surface is refused with a message.
 | Memory is a design limit, not an afterthought: the wire holds only the formula (kilobytes), meshing is narrow-band and chunked, previews are small and cached once per change. | Artists should never think about resolution while modeling, and a hero mesh must not need a workstation's RAM. Each phase's gate includes a memory number. |
 | Build on `orrunfx.fields.core` instead of a second field engine. | It is tested (blind agent test, Blender head-to-head, 4090 benchmark). One engine means characters, hardware and props share every fix. |
 | The wire carries the recipe; recipe node ids are graph node names. | Graph names are unique, so merging upstream recipes is safe, and the names are what `shape` shows on the mesh. |
-| Field Transform wraps its input in a one-child union carrying the transform. | The recipe already supports transforms on operations (the GPU path too), so nothing new in the maths. |
+| Transform Shape wraps its input in a one-child union carrying the transform. | The recipe already supports transforms on operations (the GPU path too), so nothing new in the maths. |
 | Only uniform scale. | Non-uniform scale breaks the distance property that meshing, offsets and shells rely on; use a shape's own sizes. |
 | The narrow-band test uses the field's Lipschitz bound (`Recipe.lipschitz`) and a two-cell margin. | Round, chamfer and groove seams can overestimate distance a little; the bound keeps every surface block. |
-| A field node's viewport form is its brick store, traced on the GPU in every view mode (no mesh); the Spreadsheet and node previews list one point per surface cell of its 96-cell quick store (P, N, shape, part, material, inside, scorch). | Display and template flags draw bricks; the mesher runs for export only (Field to Mesh). |
+| A field node's viewport form is its brick store, traced on the GPU in every view mode (no mesh); the Spreadsheet and node previews list one point per surface cell of its 96-cell quick store (P, N, shape, part, material, inside, scorch). | Display and template flags draw bricks; the mesher runs for export only (Shape to Mesh). |
 
 ## For agents
 
@@ -146,15 +146,15 @@ changes the UI.
 | Phase | What | Done when |
 | --- | --- | --- |
 | **F1 Fields in the graph** (built) | Field wire; shape, boolean, groove, transform, mirror, array, radial, shell, offset and pattern nodes; narrow-band dual contouring with `shape` per face; display/template flags and Spreadsheet on field nodes; docs and agent reference. | A rotated box keeps its corners within 1% of a cell, a round seam measures its radius, a filleted bore is closed with every bore face labelled by the cutter, and the narrow band samples under a fifth of the grid. |
-| **F2 Profiles, details, greebles** (built) | Field Profile (extrude a drawn outline into a slab, with rounded edges, or revolve it like a lathe; concave outlines work); Field Curve (a round tube along every line: pipes, cables, and panel lines as the guide of a Field Groove); Field Copy to Points (a copy of a field on every point, sized by `pscale`, turned by `rot` or aligned to `N`, with a seeded random spin: greebles, rivet rows, bolt patterns; each copy is evaluated only near itself through a cached grid, so 200 or 20,000 copies cost one evaluation of the child, exact near every copy and never an overestimate far away); Field Lattice (gyroid, Schwarz P, cubic struts; endless, intersect it with a part for infill). Meshing got faster on the way: safeguarded false-position root finding, a closed-form vertex for flat cells, value culling in booleans, normals and triangle splits without extra field evaluations. Not built: quaternion `orient` (use `rot` or `N`) and emboss profiles (Field Surface Pattern and Field Groove cover them for now). | A pod hull with panel lines from curves, an infill lattice and 200 greebles cooks and meshes under 10 s at 256 cells. **Result:** 10.4 to 11.7 s on a 4-core cloud container (31 s before the speed work), 1.84M triangles; a speed limit checked strictly on the nightly machine. The 3 mm panel lines and 1 cm lattice walls are under two cells wide, so about 0.4% of edges are shared by four faces (two sheets through one cell); the mesh is still closed and consistently wound. F7 splits those cells. |
-| **F3a Materials and physical parts** (built) | Field Material node (material from the structural library, now with oak, pine and solid steel; solid or shell; thickness; grain in the part's frame, 0 0 0 = its longest side). Tags ride through every boolean: Field to Mesh writes `part` and `material` on each face; the innermost Field Material wins. `field_to_physical` (Simulate > Make Physical Parts from Field) meshes each part on its own as a breakable of its material, with world grain; where parts overlap the stiffer material keeps the overlap (the steel tang carves its slot in the oak grip); touching parts are joined. Metal stays one rigid piece and shell parts are skipped until F3c. | A sword (steel blade and tang, oak grip, oak guard) becomes three breakables and two joints; faces carry their part and material; the grip's slot matches the tang. Measured on today's grain-stretched Voronoi wood fracture, 24 pieces per part: grip median splinter aspect 4.0 (by mass) with 99% within 15° of the grain, guard 3.9 and 100%. The shape numbers are at the gate's edge, but the pieces are flat-sided convex cells and bonds are as strong across the grain as along it: F3b adds anisotropic glue and fibrous crack fields. |
+| **F2 Profiles, details, greebles** (built) | Profile to Shape (extrude a drawn outline into a slab, with rounded edges, or revolve it like a lathe; concave outlines work); Curve to Tube (a round tube along every line: pipes, cables, and panel lines as the guide of a Groove); Copy to Points (a copy of a field on every point, sized by `pscale`, turned by `rot` or aligned to `N`, with a seeded random spin: greebles, rivet rows, bolt patterns; each copy is evaluated only near itself through a cached grid, so 200 or 20,000 copies cost one evaluation of the child, exact near every copy and never an overestimate far away); Lattice (gyroid, Schwarz P, cubic struts; endless, intersect it with a part for infill). Meshing got faster on the way: safeguarded false-position root finding, a closed-form vertex for flat cells, value culling in booleans, normals and triangle splits without extra field evaluations. Not built: quaternion `orient` (use `rot` or `N`) and emboss profiles (Surface Pattern and Groove cover them for now). | A pod hull with panel lines from curves, an infill lattice and 200 greebles cooks and meshes under 10 s at 256 cells. **Result:** 10.4 to 11.7 s on a 4-core cloud container (31 s before the speed work), 1.84M triangles; a speed limit checked strictly on the nightly machine. The 3 mm panel lines and 1 cm lattice walls are under two cells wide, so about 0.4% of edges are shared by four faces (two sheets through one cell); the mesh is still closed and consistently wound. F7 splits those cells. |
+| **F3a Materials and physical parts** (built) | Physical Material node (material from the structural library, now with oak, pine and solid steel; solid or shell; thickness; grain in the part's frame, 0 0 0 = its longest side). Tags ride through every boolean: Shape to Mesh writes `part` and `material` on each face; the innermost Physical Material wins. `field_to_physical` (Simulate > Make Physical Parts from Field) meshes each part on its own as a breakable of its material, with world grain; where parts overlap the stiffer material keeps the overlap (the steel tang carves its slot in the oak grip); touching parts are joined. Metal stays one rigid piece and shell parts are skipped until F3c. | A sword (steel blade and tang, oak grip, oak guard) becomes three breakables and two joints; faces carry their part and material; the grip's slot matches the tang. Measured on today's grain-stretched Voronoi wood fracture, 24 pieces per part: grip median splinter aspect 4.0 (by mass) with 99% within 15° of the grain, guard 3.9 and 100%. The shape numbers are at the gate's edge, but the pieces are flat-sided convex cells and bonds are as strong across the grain as along it: F3b adds anisotropic glue and fibrous crack fields. |
 | **F3b Wood that splits along its grain** (built) | Structural materials get `cross_grain` (glue across the grain as a share of along it: oak 0.1, pine 0.08) and `fibre` (how much longer than wide splinters run: oak 8, pine 10; also stretches the noise on broken faces along the grain, so they show fibres). Bond strength per facet follows its normal against the grain: a face along the fibres splits at `cross_grain`, a face across them snaps at full strength and resists sliding 2.5 times more. Timber and every other material keep their old even glue. | A field-made oak post: median splinter aspect 5 or more by mass and at least 80% within 15° of the grain (measured 5.1 and 100% on the sword grip); struck end-on by a steel block, its first cracks are all along the grain (a timber post breaks across too). |
 | **F3c-1 Metal that bends** (built) | A metal part thinner than a quarter of its width (or any part marked shell) becomes a metal shell on its own mid-surface: a grid in the plane of its two long axes, each point moved to the middle of the solid, thickness measured (a shell part's own thickness wins). New sheet materials `steel` and `spring_steel` (yield 1.2 GPa); `MetalSheet` takes `shape="mesh"` with points, triangles and held points. Shells are held where they meet other parts (a tang in its grip) and ignore contact with the solids they start inside. Mesh sheets run many small solver steps (6144 x 1 instead of 192 x 16): Gauss-Seidel passes carried bends along a long blade too slowly, so it was 16 to 75 times too soft. Parts under transforms now mesh where they sit. | A 0.72 m spring-steel blade (50 x 6 mm) held at the tang with gravity sideways swings to about twice its 4.2 mm beam-theory sag and rings at 9.6 Hz (theory 9.5 Hz); a blade through its wooden grip and guard stays within 2 mm at rest. |
 | **F3c-2 Solids against shells** (built) | Solids touching a mesh shell move on inside the shell's small steps and feel each step's push at once. Their own solver still feels the push one sync step late, so the shell adds back what it has not felt yet (velocity, position, and the half step a steady force falls short). A point found inside a solid leaves no faster than the solid comes on, plus 0.5 m/s, instead of being fired off at depth / step. Plates (`shape="plate"`) keep their old contact. | A 1.8 kg block hitting a welded 3 mm steel plate at 4 m/s leaves at about 2.9 m/s (it left at 22 m/s once the shell was stiff, 8.9 m/s before); a 4 m/s bat on the sword blade swings the tip 25 cm and back without blowing up. Held shells move with their holder: a sheet's held points that start in (or within 3 cm of) a solid follow the heaviest such solid, which carries the sheet's mass (ForceBatch.added_mass) and takes its weight and the pushes it gives other solids; the solid's own steps ease from where the sheet last saw it to where its solver puts it, instead of jumping. Pieces of different solids whose hulls start overlapping (a grip's socket round its guard fills in when collided by its convex hull) no longer collide with each other. | A dropped sword falls as one piece at g (blade and wood within 3 mm of free fall after two frames, blade straight); before, the blade hung in the air and the grip and guard flew apart. **Gap:** the held sheet's twist on its holder is not handed back (a light grip under a long blade rocked unstably); joints holding the holder still carry it. |
 | **F3c-3 Wood that burns** (built) | Structural materials carry how they burn: char rate (EN 1995-1-2: pine and timber 0.65 mm/min, oak 0.5), ignition near 300 C, and about 15 MJ/kg from their burning gases; stone, glass and metals never burn. Breakable pieces of such a material (a field part tagged oak or pine included) hand the gas solver their burn table with their shapes. The gas lights a piece once the air at its surface is as hot as its ignition point; a lit piece chars inwards at its rate, gives fuel into the air at its surface at the rate its charred wood would release (rho * H_c * char rate per square metre, in the gas solver's fuel units), and keeps that air at ember heat (950 K) so its gases light there; the combustion burns it into flame, soot and heat, which lights its neighbours. It burns until its char front reaches its middle. Scenes with burnable wood and a gas domain couple rigid to gas on their own. | A pine plank held over a match catches within 8 frames, chars about 10 microns a second (0.65 mm/min) and keeps a flame after the match goes out; a stone beside it never lights; a concrete plank in its place leaves no flame. Not yet: char weakening the glue and lightening the pieces (FS1), a burn speed control for shots that need hours in seconds, embers glowing in renders. |
 | **F3 gate: the sword** (passes) | `tests/destruction/test_sword_gate.py` (nightly, about 6 minutes on a CPU): the field-modeled sword, held in a vise by its grip, a torch under the guard for half a second, a 1.8 kg block swung into the blade at 4 m/s. | The blade tip is pushed 24 cm, swings back past straight and rings down with no lasting stretch; all 8 oak pieces of grip and guard catch and keep a flame after the torch is out; the tang's held points never tear out. |
 | **F3d Field to Hardware** (built) | `field_to_hardware` (Simulate > Make Cloth Hardware from Field): the field's surface as cloth hardware (Hardware, shape "mesh"), closed and outward, its origin at the attach point (middle of the back (+y), front, top, bottom, left or right side, the centre, or a point). The piece's cloth material is the rigid material holding most of its surface (steel, aluminium, titanium, wood; others count as plastic, with a note). The answer gives each triangle's look (Principled v2 names from look/) and a closed collision copy under a triangle budget (480 by default), made by meshing the field again more coarsely. It warns when a part is thinner than two cells. With no node it lists the field nodes. The piece stores both (new optional Hardware fields, agreed with the cloth thread): `points`/`triangles` are the collision copy the solver reads, `render_points`/`render_triangles` the fine mesh, `looks` and `face_look` (look index per render triangle) for renders and USD. | A slotted plate comes out watertight with its volume within 15%, its origin on its back face, and a closed collision copy under 480 triangles; a sword keeps steel and oak looks per triangle; the 6 mm blade at 9 mm cells is flagged. |
-| **F3 Real materials on every part** | Any part of a model, a field node or a group of mesh faces, gets a real-world material from the Orrastra library (steel, aluminium, oak, pine, glass, concrete, leather, ...), its form (solid or shell), thickness, **grain direction** (wood, and bedding for stone; set in the part's own frame so it turns with the part, defaulting to the part's long axis), and joints to its neighbours, as in [SIM_READY_MODELING.md](SIM_READY_MODELING.md) (approved, until now only a guide). Field Material node and a Material panel in the app (pick a part in the viewport or the Shapes list, choose a material, set thickness; the AI can suggest but the panel stands alone); tags ride on `shape` through every boolean, cut faces tagged as interiors; a wall-thickness measure from the field flags thin parts as shells. A new Physical Part node turns a tagged model into simulation objects, each material choosing its solver: brittle and splintering parts become breakables (destruction fracture and glue); wood breaks like wood: pieces are cut from the part's own field by **crack fields** (fibrous surfaces stretched along the grain, booleaned with the part and meshed by the narrow-band mesher), so splinters are long, curved and concave in the simulation itself, not flat Voronoi cuts with render-only roughness as today; the cut faces inherit the part's material and grain through `shape`; and new anisotropic glue makes bonds across the grain far weaker than along it (oak: about 10 times in tension), so cracks run and peel along the fibres instead of snapping across them, thin metal becomes a metal shell built from the part's own mid-surface (today's metal sheets are flat plates only), flammable parts become burning solids that feed fuel and heat into the smoke and fire solver from their surface and char as they burn (new: the gas solver has no burning solids yet), and joints (weld, bolt, pinned tang) become destruction joints between parts of different solvers. USD export and import carry the same tags. | **Sword gate:** a sword modeled with fields (steel blade and tang, oak handle and guard pinned to the tang) is struck against a post and then set alight: the blade bends and springs back (or keeps a set past yield) without breaking, the handle splinters under the blow into long fibres that follow the grain (pieces weighted by mass: median length at least 4 times their width, and at least 80% with their long axis within 15° of the grain; the cracks open along the grain before any break across it), the splinters and handle burn with flame and smoke for at least 3 s while the steel does not, and the tang stays joined to the guard throughout. Checked by numbers (blade tip deflection and residual bend, splinter shape and alignment, fuel burned per material, joint intact) and by a rendered contact sheet. |
+| **F3 Real materials on every part** | Any part of a model, a field node or a group of mesh faces, gets a real-world material from the Orrastra library (steel, aluminium, oak, pine, glass, concrete, leather, ...), its form (solid or shell), thickness, **grain direction** (wood, and bedding for stone; set in the part's own frame so it turns with the part, defaulting to the part's long axis), and joints to its neighbours, as in [SIM_READY_MODELING.md](SIM_READY_MODELING.md) (approved, until now only a guide). Physical Material node and a Material panel in the app (pick a part in the viewport or the Shapes list, choose a material, set thickness; the AI can suggest but the panel stands alone); tags ride on `shape` through every boolean, cut faces tagged as interiors; a wall-thickness measure from the field flags thin parts as shells. A new Physical Part node turns a tagged model into simulation objects, each material choosing its solver: brittle and splintering parts become breakables (destruction fracture and glue); wood breaks like wood: pieces are cut from the part's own field by **crack fields** (fibrous surfaces stretched along the grain, booleaned with the part and meshed by the narrow-band mesher), so splinters are long, curved and concave in the simulation itself, not flat Voronoi cuts with render-only roughness as today; the cut faces inherit the part's material and grain through `shape`; and new anisotropic glue makes bonds across the grain far weaker than along it (oak: about 10 times in tension), so cracks run and peel along the fibres instead of snapping across them, thin metal becomes a metal shell built from the part's own mid-surface (today's metal sheets are flat plates only), flammable parts become burning solids that feed fuel and heat into the smoke and fire solver from their surface and char as they burn (new: the gas solver has no burning solids yet), and joints (weld, bolt, pinned tang) become destruction joints between parts of different solvers. USD export and import carry the same tags. | **Sword gate:** a sword modeled with fields (steel blade and tang, oak handle and guard pinned to the tang) is struck against a post and then set alight: the blade bends and springs back (or keeps a set past yield) without breaking, the handle splinters under the blow into long fibres that follow the grain (pieces weighted by mass: median length at least 4 times their width, and at least 80% with their long axis within 15° of the grain; the cracks open along the grain before any break across it), the splinters and handle burn with flame and smoke for at least 3 s while the steel does not, and the tang stays joined to the guard throughout. Checked by numbers (blade tip deflection and residual bend, splinter shape and alignment, fuel burned per material, joint intact) and by a rendered contact sheet. |
 | **F4 Live GPU view and direct editing** | Field nodes drawn in the viewport by sphere tracing the exact tree on the GPU, depth-composited with meshes and lit like Lit mode, at full frame rate; slider drags update the GPU program's numbers only; viewport handles for sizes, rotation and seam radius (drag the fillet itself); click the surface to select the node that made it (owner tracking); the gestures (pull, bevel, cut, loop cut) as viewport tools; a Shapes list (solo, hide, reorder). UI monkey test covers the new tools. | Editing a 50-shape part stays at 60 fps on the 4090 and 30 fps on a laptop GPU. |
 | **F5 Splat output** | Field to Splats node on top of the crease-aware surfel export (`model_to_splats`): colour and roughness per `shape`, splats written for the splat pipeline and the renderer. | A filleted part renders as splats with edges as sharp as the mesh at the same pixel size. |
 | **F6 Clean topology** (built, see "F6" below) | Well-made quad meshes from a field, for animation, UVs and hand editing, not a dense triangle soup. A cross field (the directions quads should follow) comes from the field itself: exact principal curvature directions from its second derivatives, snapped to sharp edges and to the boundaries between `shape` regions, which the field knows exactly. Quads are then laid out along that cross field (field-aligned parametrisation, after Instant Meshes, BSD-3, and QuadriFlow, MIT; our own code, checked against theirs as a baseline), vertices are projected back onto the exact surface, and sharp edges and seams become edge loops. Controls: target face count or edge length, density by curvature, loops kept around chosen shapes (holes, bolts). UV seams placed on sharp edges and shape boundaries, then unwrapped. | On the gate set (filleted hull with bores, L bracket with chamfers, pod hatch with panel lines, a revolved knob): at least 95% quads and 90% of vertices with four edges; at least 98% of every sharp edge's length lies on mesh edges; distance to the true surface under 0.2% of the part's size (95th percentile); 95% of quad corners between 60° and 120°; no flipped or degenerate faces; UV stretch within 10% for 95% of the area; and a 5,000-quad result from a 400-cell field in under 30 s using under 2 GB. Blender's QuadriFlow remesher and Instant Meshes run on the same set as references. |
@@ -170,9 +170,9 @@ roughness, metal, normals) and custom channels. A field model goes in with `Bric
 (`distance`, `gradient`, `bounds`; `lipschitz` is a number on it), so the narrow-band mesher and anything else that takes a field
 model reads it as one. The hard-surface edges and corners a field model makes stay sharp in the store: the cells
 an edge passes through keep 2 or 3 planes (found from the model's gradient, about 10 bytes a cell), where plain
-8-bit corners would round them off within a cell. The Field Views node makes one from any field and hands on a
+8-bit corners would round them off within a cell. The Shape Views node makes one from any field and hands on a
 view of it (U2, `unified.views`: the dual contouring mesh with those edges kept sharp, splats, particles or
-strands); the Field Quad Remesh node turns it into clean quads (F6, below). Because U1 is the direction, F5 (splat output), F7 (scale and quality: mesh to field, adaptive
+strands); the Quad Remesh node turns it into clean quads (F6, below). Because U1 is the direction, F5 (splat output), F7 (scale and quality: mesh to field, adaptive
 cells) and F8 (sculpting) are on hold until they can build on the brick store instead of beside it: F8's sculpt
 layers are the store's `offset` layers (a signed displacement in the object's bricks, with opacity, tags and an
 optional bone frame), its "finer bricks only where detail was brushed" is the store's levels, and F7's "mesh to
@@ -186,7 +186,7 @@ imported. A sculpt is clay that sits beside the exact hard-surface nodes in the 
 
 | Phase | What | Gate |
 | --- | --- | --- |
-| **F8 Field sculpting** | A Sculpt node holds layers of clay stored as a sparse field: small bricks of voxels only near the surface, finer bricks only where detail was brushed (an 8 x 8 x 8 tile tree, the same layout as the thin band in FS2), so pores cost memory only where there are pores. Brushes: add, carve, smooth, crease, inflate, pinch, flatten, grab and snake hook, with stamps and alpha textures, falloff curves, spacing, lazy mouse. Pen pressure and tilt (tablet events) drive radius and strength. Symmetry across any plane or radially. Layers: each stroke goes on a layer with its own strength slider, mask, blend (add, carve, replace) and on/off, and layers combine with the same seams as Field Boolean. **Bold part:** a layer can be sculpted *onto* any field node, exact or sculpted, and is stored relative to that surface (offset along its normal in its own frame), so changing the box, the fillet radius or the creature's base shape later keeps the sculpt attached instead of breaking it. Brushes run on the GPU (Warp) and the viewport shows strokes live through the F4 sphere tracer. Undo per stroke stores only the bricks it touched. Outputs are the same as every field: narrow-band mesh, clean quads (F6), splats (F5), material and grain tags per layer (F3). | A scripted session replays 2,000 recorded strokes (a creature head with skin folds, scales and pores, plus a carved armour plate made from exact nodes): peak memory under 1.5 GB with detail down to 0.2 mm where brushed; each brush dab under 10 ms on the 4090 and under 33 ms on a laptop GPU; symmetric strokes match their mirror within 0.5 voxel; undoing all 2,000 strokes returns the start field exactly; changing the base shape's size keeps every stroke attached within 0.5 voxel; mesh, quads and splats agree with the sculpt within one voxel. UI monkey test covers every brush, layer action and pressure input. |
+| **F8 Field sculpting** | A Sculpt node holds layers of clay stored as a sparse field: small bricks of voxels only near the surface, finer bricks only where detail was brushed (an 8 x 8 x 8 tile tree, the same layout as the thin band in FS2), so pores cost memory only where there are pores. Brushes: add, carve, smooth, crease, inflate, pinch, flatten, grab and snake hook, with stamps and alpha textures, falloff curves, spacing, lazy mouse. Pen pressure and tilt (tablet events) drive radius and strength. Symmetry across any plane or radially. Layers: each stroke goes on a layer with its own strength slider, mask, blend (add, carve, replace) and on/off, and layers combine with the same seams as Boolean. **Bold part:** a layer can be sculpted *onto* any field node, exact or sculpted, and is stored relative to that surface (offset along its normal in its own frame), so changing the box, the fillet radius or the creature's base shape later keeps the sculpt attached instead of breaking it. Brushes run on the GPU (Warp) and the viewport shows strokes live through the F4 sphere tracer. Undo per stroke stores only the bricks it touched. Outputs are the same as every field: narrow-band mesh, clean quads (F6), splats (F5), material and grain tags per layer (F3). | A scripted session replays 2,000 recorded strokes (a creature head with skin folds, scales and pores, plus a carved armour plate made from exact nodes): peak memory under 1.5 GB with detail down to 0.2 mm where brushed; each brush dab under 10 ms on the 4090 and under 33 ms on a laptop GPU; symmetric strokes match their mirror within 0.5 voxel; undoing all 2,000 strokes returns the start field exactly; changing the base shape's size keeps every stroke attached within 0.5 voxel; mesh, quads and splats agree with the sculpt within one voxel. UI monkey test covers every brush, layer action and pressure input. |
 
 ### Fields in simulation (FS1 to FS6)
 
@@ -208,7 +208,7 @@ Tora chose (Dec 13) to build the F4 viewport tools before FS2.
 the part, v = q / (rho (c (T_melt - T_start) + L)), as a level set (d_t = v |grad d|, the jet heating each face by
 its projected area, the whole heated column carrying the recession so a pit keeps going). Each band vertex owns
 one cell; the volume it gives up leaves as liquid drops of the same mass. Materials gained melting point, specific
-heat and latent heat (steel, cast iron, aluminium, titanium; wood burns instead). The **Field Melt** node holds
+heat and latent heat (steel, cast iron, aluminium, titanium; wood burns instead). The **Melt** node holds
 torches (at, direction, power, radius, start, end), runs them one frame at a time (jumping to a frame gives what
 playing does) and outputs the banded field plus a drops point cloud (mass, birth, temperature); commands
 `field_torch` and `field_melt_report`. Measured (tests/core/test_field_melt.py): melted mass = energy / energy
@@ -218,7 +218,7 @@ minute of torch keeps a band of a few hundred KB.
 **FS2 erosion.** The same band, driven by a water jet's stagnation pressure: wear speed = erodibility x
 (pressure - critical pressure), new on the structural materials (sandstone added; brick, concrete, stone; a look
 calibration: a 20 m/s jet cuts sandstone at about a millimetre a second, granite fifty times slower). The
-**Field Erode** node holds jets (at, direction, speed, radius, start, end, and at_end to sweep the nozzle) and
+**Erode** node holds jets (at, direction, speed, radius, start, end, and at_end to sweep the nozzle) and
 outputs the worn field plus sediment grains of the same mass; command `field_jet`. Only vertices within reach of
 the deepest front so far are touched, so a deep pit keeps a thin band. Measured: a jet swept diagonally across
 sandstone cuts a groove centred on its path (within 4 mm) and nothing past its ends; grains weigh what the stone
@@ -227,7 +227,7 @@ too: its tiles go to the GPU as two 3D textures (an index box of tile slots and 
 the shader samples them trilinearly (one band per traced field).
 
 **FS2 follow-ups: liquid, fire, acid.**
-- *Melted metal pours into the liquid solver.* Field Melt's new **Liquid until** (s) makes its drops output hold
+- *Melted metal pours into the liquid solver.* Melt's new **Liquid until** (s) makes its drops output hold
   every drop up to that time on every frame, each with its birth time (its own run, so the field on screen is not
   reset). The new **Liquid From Points** node (`liquid_points`) turns points with mass and birth into liquid that
   falls into the Water at those times ([LIQUID.md](LIQUID.md), "Liquids that harden"): what a drop has over whole
@@ -245,7 +245,7 @@ the shader samples them trilinearly (one band per traced field).
   and the plate outside the gas does not move; a 1 s fire from the gas solver melts an aluminium plate above it.
 - *Acid.* Materials gained `acid_rate` (m/s at strength 1; a look calibration with steel at about a millimetre
   a minute; aluminium and iron fastest, cement paste next, sandstone and brick slowly, granite and titanium
-  barely, glass and wood not at all). Field Erode takes `acid` sprays (a spot like a jet, with strength 0..1,
+  barely, glass and wood not at all). Erode takes `acid` sprays (a spot like a jet, with strength 0..1,
   sweepable) and `acid_bath` entries (everything below a level, optionally inside a box). Dissolved material
   makes no drops or grains. Command `field_acid`. Measured: a bath eats every wetted face by acid_rate x
   strength x time and nothing above the level; sprayed for 8 s, aluminium goes deeper than steel, steel
@@ -254,7 +254,7 @@ the shader samples them trilinearly (one band per traced field).
   stay points (no sediment solver). Cooling and freezing came with FS3.
 
 **FS3 (built): welds, hardening, ice, morphs** (`fields/fuse.py`, tests/core/test_field_fuse.py).
-- *Welds.* **Field Weld** (`field_weld`, inputs A and B, time-dependent) joins two parts by a round seam (exact
+- *Welds.* **Weld** (`field_weld`, inputs A and B, time-dependent) joins two parts by a round seam (exact
   circular fillet) of radius s x min(2 sqrt(alpha t), half the thinner part's thickness): alpha = k / (rho c) of
   the softer metal, t the time since they touched, s a smoothstep of the contact temperature from 0.6 of the
   melting point (forge welding starts) to the melting point. The contact temperature is the effusivity-weighted
@@ -266,20 +266,20 @@ the shader samples them trilinearly (one band per traced field).
   **Temperature** carries heat per particle, gives it to the air, the floor, the walls and moulds, thickens as it nears
   setting, and sets where it lies ([LIQUID.md](LIQUID.md), "Liquids that harden"). Measured: a 12 mm aluminium pool on a
   600 W/(m^2 K) floor (Biot 0.04) is half set at the lumped energy balance's time.
-- *Set liquid becomes a part.* **Field From Liquid** (`field_harden`) turns frozen particles (wired points with
+- *Set liquid becomes a part.* **Solid from Liquid** (`field_harden`) turns frozen particles (wired points with
   mass and `frozen` time, or the rows `field_harden_from_sim(node, seconds)` writes after simulating a private
   copy of the shot) into a solid part frame by frame: the particles are spread on a grid (cubic spline, two
   spacings) and the surface is placed where the solid holds exactly the mass at the solid's density, so metal
   shrinks as it sets (liquid aluminium 2,375 kg/m^3 to 2,700). Stored in the same band tiles. Measured: volume
   within 1% of mass / density, one closed piece.
-- *Ice.* **Field Ice** (`field_ice`, optional water input) coats a part colder than 0 C in ice as thick as the
+- *Ice.* **Ice** (`field_ice`, optional water input) coats a part colder than 0 C in ice as thick as the
   one-phase Stefan solution gives (s = 2 lambda sqrt(alpha_ice t), lambda e^lambda^2 erf lambda = Ste / sqrt(pi)),
   or a set thickness; wired water points cap it at their mass over the area they wet (Gaussian spread). The coat
   is the part's distance moved out by the local thickness, kept in band tiles over an offset of the part; its
   faces belong to a shape of its own (recipe `band` gained `owner`) tagged with the new material `ice` (look
   `ice`). Measured: a 12.9 mm coat (10 min at -20 C) on a statue of a rounded plinth, a ball and a ring follows
   the statue's surface within 0.12 mm at 2 mm band cells.
-- *Morphs.* **Field Morph** (`field_morph`, key Amount to animate) is the new recipe kind `morph`:
+- *Morphs.* **Morph** (`field_morph`, key Amount to animate) is the new recipe kind `morph`:
   (1 - t) a + t b - shift, with shift found by bisection on a grid so the volume is (1 - t) V_a + t V_b.
   Measured: ball to bar and ball to cube within 0.05% of the volume at t = 0.25, 0.5, 0.75 (up to 15% off
   without keeping it). The live field view falls back to the mesh for morphs (no GPU op yet).
@@ -291,7 +291,7 @@ the shader samples them trilinearly (one band per traced field).
 tests/core/test_field_collider.py).
 - A **Field Collider** scene object (Simulate > Use Field As Collider on the selected field node, or the command
   `field_collider(node, part, cell, thickness, friction, temperature, position)`) names a graph node (and
-  optionally one Field Material part). Liquid, smoke and cloth collide with it by default (rules field -> liquid,
+  optionally one Physical Material part). Liquid, smoke and cloth collide with it by default (rules field -> liquid,
   gas, cloth, one way, unless the scene sets its own). It is placed by `position`/`rotation` or animated by `keys` like an animated box.
 - The part's signed distance is sampled once into a sparse NanoVDB volume (`wp.Volume`, 8^3-voxel tiles: a
   band of `max(3 cells, 2 x thickness)` round the surface plus every tile inside; default cell = longest side /
@@ -314,12 +314,12 @@ tests/core/test_field_collider.py).
 - Not yet: rigid bodies against fields (next), welds from the
   simulation's own contacts, field moulds that warm up (their temperature is fixed).
 
-**FS5 (built): inner structure** (`fields/inside.py`, node **Field Inside**, tests/core/test_field_inside.py,
+**FS5 (built): inner structure** (`fields/inside.py`, node **Interior**, tests/core/test_field_inside.py,
 tests/destruction/test_rebar_hang.py).
-- **Patterns** (`rings`, `layers`) ride on the part's tag (wire Field Inside after a Field Material): a number
+- **Patterns** (`rings`, `layers`) ride on the part's tag (wire Interior after a Physical Material): a number
   that grows by one per ring (distance from the pith line / ring width) or layer (distance along the bedding
-  normal / thickness). The spec is kept in the frame of the node's input, so a Field Transform after it moves
-  the rings with the log. Field to Mesh gives every point an `inside` value: faces a cut made belong to the
+  normal / thickness). The spec is kept in the frame of the node's input, so a Transform Shape after it moves
+  the rings with the log. Shape to Mesh gives every point an `inside` value: faces a cut made belong to the
   cutter's shape, but their points lie in the part, so a saw cut shows the log's rings. Field to Physical puts
   the pattern on the Breakable (`inside`, JSON in its own frame); its broken faces carry the value per point in
   the viewport (Solid: pale wood with darker latewood bands at the end of every ring) and in USD
@@ -344,7 +344,7 @@ tests/destruction/test_rebar_hang.py).
   change how stone breaks beyond its bedding grain, stirrups and bent bars, bars that bend or yield (they are
   rigid bodies), melting through a core.
 
-**FS6 (built): growth** (`fields/grow.py`, node **Field Grow**, command `field_grow`, tests/core/test_field_grow.py).
+**FS6 (built): growth** (`fields/grow.py`, node **Growth**, command `field_grow`, tests/core/test_field_grow.py).
 - **One layer per growth**, in the order listed (rust always lowest: it grows out of the steel). Each layer is a
   `band` recipe node over the part's exact formula (its outer surface), owned by a speck shape tagged with the
   layer's material (`rust`, `ice`, `frost`, `moss`, `salt`, `quartz`, all new structural materials with looks),
@@ -373,7 +373,7 @@ tests/destruction/test_rebar_hang.py).
   shade from the lights), icicles (gravity-fed drips), salt crust from drying brine, live GPU view of more than
   one band (a grown part shows its mesh).
 
-**F6 (built): clean quads from the brick store** (`unified/quadmesh.py`, node **Field Quad Remesh**,
+**F6 (built): clean quads from the brick store** (`unified/quadmesh.py`, node **Quad Remesh**,
 tests/unified/test_quadmesh.py, `python -m orrunfx.unified.quadmesh` writes docs/unified/f6/gate.json).
 - Input: a U1 brick store (and the exact field when there is one). Level-0 dual contouring gives the dense
   surface; creases come from the store's sharp-edge planes (two planes more than 35 degrees apart; a corner needs
@@ -455,10 +455,10 @@ hull bores and flat sides, hatch panel-line crossing.
   (brick-grid lines about 16 across, sharp creases where edge planes meet, outlines, on up to 4 layers); X-ray
   (every layer, see-through); and Lit (the film's key light, sky and shadow map, and the shadow map's depth pass).
   Picking and the groom skin march the same bricks on the CPU (`ray_hit`). The mesher (`fields/mesh.py`) runs only
-  for export: Field to Mesh, Blender, USD. Rendered is Orrastra Render's own view (FR5). Tests: the packed textures
+  for export: Shape to Mesh, Blender, USD. Rendered is Orrastra Render's own view (FR5). Tests: the packed textures
   read like the store; the traced pixels match the CPU march (IoU > 0.97); with the mesher patched to raise,
   every view mode draws cage, surface pattern, damage and scatter recipes. Still to do: per-part material
-  colours in Solid (the old mesh coloured faces by Field Material) and the Inside rings on cut faces.
+  colours in Solid (the old mesh coloured faces by Physical Material) and the Inside rings on cut faces.
 - **Handles** for every field shape, in the shape's own turned frame: sizes, lengths, radii, the
   half-space offset, and the fillets (a box's corner radius, a cylinder's rim radius: drag the dot down
   the side).
@@ -469,10 +469,10 @@ hull bores and flat sides, hatch panel-line crossing.
   step, and each changes ordinary graph nodes:
   - Pull resizes the shape that owns the face, and its opposite face stays put. On a cutter, the cut
     shrinks.
-  - Bevel sets the seam of the Field Boolean that joins two shapes, or a box's or cylinder's own corner
+  - Bevel sets the seam of the Boolean that joins two shapes, or a box's or cylinder's own corner
     radius. Its profile (round, chamfer or smooth; Ctrl K "Bevel profile", or C while Bevel or Bevel Edge
     is on) goes with every drag. A box or a cylinder bevels all its own edges, round or flat; one from an older scene can
-    only round them all, so there a chamfer takes just that edge (a Field Edge Bevel, as Bevel Edge makes).
+    only round them all, so there a chamfer takes just that edge (a Bevel Edges, as Bevel Edge makes).
   - Slot adds a cutter shaped like a ball end mill's cut (a box with round ends and a round bottom) to the
     subtract, or a new subtract after the node.
   - Loop Cut splits a sharp box into two joined boxes.
@@ -488,14 +488,14 @@ live number, so there is nothing to repair. The scope:
   - cut: a pocket, exactly the depth deep;
   - join: a boss;
   - slice: cut, and keep the piece as its own node;
-  - inset: a panel line along the outline (Field Groove);
+  - inset: a panel line along the outline (Groove);
   - make: a new part, wired to nothing.
 
-  The outline is a new Field Outline node, so it stays editable, and its size shows while you drag. BoxCutter's
+  The outline is a new Outline node, so it stays editable, and its size shows while you drag. BoxCutter's
   knife mode is left out: it only adds topology, and fields have none.
 - **Live cutter** (built, `app/cut_mode.py` over `fields/live_cut.py`; plan and gates in docs/plans/live-cutter.md).
   After the drag the real cut shows and follows the mouse, with its sharp edges as soon as the mouse rests. One undo
-  step on confirm. One Field Outline node (version 2) holds the whole cutter.
+  step on confirm. One Outline node (version 2) holds the whole cutter.
 
   | Key | While the cut is live |
   |---|---|
@@ -519,15 +519,15 @@ live number, so there is nothing to repair. The scope:
 - **Edit Bevel** (built): point at any bevel or fillet we made. Drag changes its width, C switches round and flat,
   Delete takes it away (`field_bevel_at`, `field_bevel_edit`; `fields/bevel_edit.py` finds the owner by asking which
   bevel, taken away, moves the surface there).
-- **Bevel every edge** (built): Ctrl K, or `field_bevel_all`. A Field Filter with flat or round bevels on every outside
+- **Bevel every edge** (built): Ctrl K, or `field_bevel_all`. A Fillet Edges with flat or round bevels on every outside
   edge or inside corner. The flat ones are kept as planes, so their rims are sharp (`fields/bevels.py`).
 - **Plugs** (built): `field_plug`, `field_plugs` and the Plug tool. Click a face to drop a detail part from
   the library (vent, panel, handle; bolts that cut their own holes are in the Parts workspace). It is sized in metres, lined up with the face and
   snapped to the grid, and its parts become ordinary shape nodes joined to or cut from the part.
-- **Mirror, array, radial** (built): `field_repeat` inserts the existing Field Mirror, Array or Radial node
+- **Mirror, array, radial** (built): `field_repeat` inserts the existing Mirror, Array or Radial node
   after the shown part (Ctrl K).
 - **Single-edge bevels** (built): `field_bevel_edge` and the Bevel Edge tool round or chamfer one straight edge
-  only, held in a new Field Edge Bevel node. An edge between box faces or cylinder caps keeps following them
+  only, held in a new Bevel Edges node. An edge between box faces or cylinder caps keeps following them
   when the shapes change (the edge cutter). Any other edge is frozen in place, as a sliver cut inside
   a box along the edge.
 - **Panel lines** (built): `field_panel_line` and the Panel Line tool cut a groove that follows a stroke
@@ -547,7 +547,7 @@ live number, so there is nothing to repair. The scope:
   for the tools in Stage's Model verb (this is UI thread work).
 
 
-**FS1a (built):** the Field Damage node keeps a list of timed edits (JSON on the node, a few numbers each):
+**FS1a (built):** the Damage node keeps a list of timed edits (JSON on the node, a few numbers each):
 `cut` (a round-ended tube along points: bullet holes, gouges, blade, chisel and carving strokes), `dent` (the
 surface pushed in along a direction by a depth over a radius, exactly that deep at its centre, with a 15%
 raised lip that tapers to nothing at 1.6 radii) and `scorch` (a mark of strength 0 to 1; meshes carry it as
@@ -566,7 +566,7 @@ under two cells dual contouring cannot hold a hole). Splats (F5) and field colli
 they land, since both read the same field.
 
 **FS1b (built):** `field_damage_from_sim(node, seconds)` simulates the shot on a private copy and writes what
-it did to the parts of a Field Damage node's field that went to simulation with Field to Physical (matched by
+it did to the parts of a Damage node's field that went to simulation with Field to Physical (matched by
 name: a breakable called after the part, with or without a prefix), each edit in the part's rest frame from the
 frame it happened. Hits come from the contact finding the sound engine uses (`events_from_motion`):
 - **dents** on ductile parts (metals: yield stress, or 0.6 of the tensile strength) and wood (crushed across
@@ -608,9 +608,9 @@ The bolt, rivet and hole plugs are gone; vents, handles and the other plugs stay
 Plan and acceptance: docs/plans/modeling-build.md. Every op below keeps the field a distance bound (sampled
 |grad| at most 1.05, measured by `fields/filters.measure`), so ray tracing and bricks never overshoot.
 
-### Field Boolean seams
+### Boolean seams
 
-`seam` on Field Boolean: sharp, round, chamfer, smooth (as before) and the hg_sdf modes **columns** (round flutes
+`seam` on Boolean: sharp, round, chamfer, smooth (as before) and the hg_sdf modes **columns** (round flutes
 along the seam), **stairs** (flat steps), **pipe** (a tube along the seam), **engrave** (a V cut), **groove** (a
 channel) and **tongue** (a raised rib); `radius` sizes them, `steps` (default 4) counts columns and stairs. numpy
 (`fields/core/sdf.py`) and the Rust core agree within 1e-5 m (`tests/unified/test_combine_modes.py`).
@@ -622,18 +622,18 @@ local stretch, so it stays a bound. Nodes (`core/deform_nodes.py`):
 
 | Node | What it does |
 | --- | --- |
-| Field Simple Deform | bend, twist, taper or stretch along an axis (Blender's Simple Deform) |
-| Field Wave | a travelling sine along an axis |
-| Field Lattice Deform | a Bezier lattice (counts, offsets per control point, margin) |
-| Field Texture Displace | displace along the normal by value noise or an image |
-| Field Shrinkwrap | pull onto a target field, with an offset |
-| Field Curve Deform | bend a field along a Field Spline (docs/CURVES.md) |
+| Simple Deform | bend, twist, taper or stretch along an axis (Blender's Simple Deform) |
+| Wave | a travelling sine along an axis |
+| Lattice Deform | a Bezier lattice (counts, offsets per control point, margin) |
+| Displace | displace along the normal by value noise or an image |
+| Shrinkwrap | pull onto a target field, with an offset |
+| Curve Deform | bend a field along a Spline (docs/CURVES.md) |
 
 The compiled core evaluates these, sweeps, welds and NURBS surfaces (docs/NATIVE_CORE.md); numpy stays the reference.
 
-### Field Filter and field health
+### Fillet Edges and field health
 
-**Field Filter** (`fields/filters.py`): fillet (rounds inside corners only), round, chamfer and chamfer_inside (flat
+**Fillet Edges** (`fields/filters.py`): fillet (rounds inside corners only), round, chamfer and chamfer_inside (flat
 bevels with sharp rims, `fields/bevels.py`), smooth (MBO steps: gaussian and
 redistance), laplacian, gaussian, median and redistance, over a band of the field on a grid of `cell` (0 picks one),
 written back as a band store. It stores fillet, round and the blurs as the new

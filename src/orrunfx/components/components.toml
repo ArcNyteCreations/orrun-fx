@@ -118,7 +118,7 @@ pins = { "orrunfx.audio.voice.tts:DESIGN_MODEL" = "Qwen/Qwen3-TTS-12Hz-1.7B-Voic
 [[component]]
 id = "photo-models"
 name = "Photo models (SAM 2.1, Depth Anything V2 Small)"
-purpose = "Match Photo: traces what you click in a photo, finds the sky and what stands in front. Runs on the processor."
+purpose = "Camera Match: traces what you click in a photo, finds the sky and what stands in front. Runs on the processor."
 group = "Scenes"
 product = "orrun-fx"
 required = false

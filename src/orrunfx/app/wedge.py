@@ -17,16 +17,15 @@ from PySide6.QtCore import QObject, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QDialogButtonBox,
-    QDoubleSpinBox,
     QFormLayout,
     QLabel,
     QScrollArea,
-    QSpinBox,
     QVBoxLayout,
 )
 
 from .theme import TOKENS
 from .stage import dialogs as DLG
+from .widgets import RealSpinBox, WholeSpinBox
 
 TILE_W = 480
 
@@ -66,15 +65,15 @@ class WedgeDialog(DLG.StageDialog):
         lay.addWidget(intro)
         form = QFormLayout()
         span = abs(value) * 0.5 or 1.0
-        self.lo, self.hi = QDoubleSpinBox(), QDoubleSpinBox()
+        self.lo, self.hi = RealSpinBox(), RealSpinBox()
         for box, v in ((self.lo, value - span), (self.hi, value + span)):
             box.setRange(-1e9, 1e9)
             box.setDecimals(0 if integer else 3)
             box.setValue(v)
-        self.count = QSpinBox()
+        self.count = WholeSpinBox()
         self.count.setRange(2, 16)
         self.count.setValue(4)
-        self.frame = QSpinBox()
+        self.frame = WholeSpinBox()
         self.frame.setRange(1, max(1, max_frame))
         self.frame.setValue(max(1, min(frame or 24, max_frame)))
         form.addRow("From", self.lo)

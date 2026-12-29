@@ -13,7 +13,7 @@ from .params import ParamSpec
 from .particle_nodes import GEO_IN, GEO_OUT, MAX_EMIT, MAX_PARTICLES, _keep_detail, _seed
 
 
-@node("hits", "Hits", "particles", "geometry", outputs=[GEO_OUT],
+@node("hits", "Contacts", "particles", "geometry", outputs=[GEO_OUT],
       params={"of": ParamSpec("Source", text=True, max_len=256, help="Only hits of this object (a box, a breakable, a character, or a mesh or field node). Empty: anything that moves"),
               "against": ParamSpec("Collider", text=True, max_len=256, help="Only hits on this object, or ground. Empty: anything"),
               "least_speed": ParamSpec("Min Speed", "m/s", 0.0, 1000.0, 0.0, 20.0, 0.1, 2, help="Slower hits, straight into the surface, are left out"),
@@ -42,11 +42,11 @@ def _hits(ctx, inputs, p):  # noqa: ARG001
 @node("particle_burst", "Particle Burst on Hit", "particles", "geometry", inputs=[GEO_IN, Socket("hits", "geometry")], outputs=[GEO_OUT],
       params={"count": ParamSpec("Particles per Hit", "", 0, 1_000_000, 0, 2000, 1, 0, integer=True, help="From a hit at Full speed or faster; slower ones throw fewer"),
               "full_speed": ParamSpec("Reference Speed", "m/s", 0.01, 1000.0, 0.1, 30.0, 0.1, 2, help="How hard a hit throws the whole number"),
-              "bounce": ParamSpec("Bounce", "", 0.0, 100.0, 0.0, 2.0, 0.01, 2, help="Share of the hit's speed they fly off the surface with"),
+              "bounce": ParamSpec("Bounciness", "", 0.0, 100.0, 0.0, 2.0, 0.01, 2, help="Share of the hit's speed they fly off the surface with"),
               "along": ParamSpec("Axis", "", 0.0, 100.0, 0.0, 2.0, 0.01, 2, help="Share of the sideways speed they take with them, as sparks fly on past the edge that struck them"),
               "spread": ParamSpec("Random Velocity", "m/s", 0.0, 1000.0, 0.0, 20.0, 0.1, 2, help="A random push in any direction off the surface, up to this"),
               "life": ParamSpec("Lifetime", "s", 0.0, 1.0e5, 0.0, 10.0, 0.05, 2, help="How long each lives (Particle Kill ends them; 0: forever)"),
-              "life_spread": ParamSpec("Random Lifetime", "s", 0.0, 1.0e5, 0.0, 5.0, 0.05, 2, help="Random ± on life"),
+              "life_spread": ParamSpec("Lifetime Variation", "s", 0.0, 1.0e5, 0.0, 5.0, 0.05, 2, help="Random ± on life"),
               "size": ParamSpec("Size", "m", 0.0, 100.0, 0.0, 0.2, 0.001, 4, help="pscale of each particle"),
               "seed": ParamSpec("Seed", "", 0, 1_000_000, 0, 100, 1, 0, integer=True, help="Another random set")},
       defaults={"count": 150, "full_speed": 6.0, "bounce": 0.5, "along": 0.5, "spread": 4.0, "life": 0.6, "life_spread": 0.4, "size": 0.003, "seed": 0},

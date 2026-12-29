@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Objects that aim at, travel along or trail behind something (docs/CONSTRAINTS.md): Blender's Track To, Damped Track, Locked
-Track and Follow Path with its settings, and Lag, Spring and Joint (a hinge, slider, piston or ball on what carries it) of ours.
+Track, Follow Path, Copy Location, Rotation, Scale and Transforms, Limit Distance, Location, Rotation and Scale, and Floor, in world space, and Lag, Spring and Joint (a hinge, slider, piston or ball on what carries it) of ours.
 
 An object's constraints are a list in its small settings (``graph["props"][name]["constraints"]``), worked from first to last on
 where the object is after what it hangs on (core/attach.py ``Places.hung``). Each turns, moves or scales the whole object without
@@ -38,7 +38,18 @@ BIG = 1e6
 _TARGET = {"target": ("text", "", 0, 256), "part": ("text", "", 0, 256)}
 # setting: (kind, default, least, most), as in anim/modifiers.py, and "text"
 COMMON: dict[str, tuple] = {"id": ("text", "", 1, 64), "mute": ("yes", False, 0, 1), "influence": ("number", 1.0, 0.0, 1.0)}
+_XYZ = {f"use_{a}": ("yes", True, 0, 1) for a in PLAIN} | {f"invert_{a}": ("yes", False, 0, 1) for a in PLAIN}
+_LIMITS = {k: v for a in PLAIN for side in ("min", "max") for k, v in ((f"use_{side}_{a}", ("yes", False, 0, 1)), (f"{side}_{a}", ("number", 0.0, -BIG, BIG)))}
 FIELDS: dict[str, dict[str, tuple]] = {
+    "copy_location": {**_TARGET, **_XYZ, "add_own": ("yes", False, 0, 1)},
+    "copy_rotation": {**_TARGET, **_XYZ, "add_own": ("yes", False, 0, 1)},
+    "copy_scale": {**_TARGET, "power": ("number", 1.0, -100.0, 100.0), "add_own": ("yes", False, 0, 1)},
+    "copy_transforms": {**_TARGET},
+    "limit_distance": {**_TARGET, "distance": ("number", 1.0, 0.0, BIG), "clamp_region": (("inside", "outside", "on_surface"), "inside", 0, 0)},
+    "limit_location": _LIMITS,
+    "limit_rotation": _LIMITS,
+    "limit_scale": {"use_min": ("yes", False, 0, 1), "least": ("number", 1.0, 1e-6, BIG), "use_max": ("yes", False, 0, 1), "most": ("number", 1.0, 1e-6, BIG)},
+    "floor": {**_TARGET, "side": (SIDES, "z", 0, 0), "gap": ("number", 0.0, -BIG, BIG)},
     "track_to": {**_TARGET, "track_axis": (SIDES, "-y", 0, 0), "up_axis": (PLAIN, "z", 0, 0), "target_z": ("yes", False, 0, 1)},
     "damped_track": {**_TARGET, "track_axis": (SIDES, "-y", 0, 0)},
     "locked_track": {**_TARGET, "track_axis": (SIDES, "-y", 0, 0), "lock_axis": (PLAIN, "z", 0, 0)},
@@ -57,9 +68,12 @@ FIELDS: dict[str, dict[str, tuple]] = {
               "anchor": ("numbers", (0.0, 0.0, 0.0), 0, 0), "axis": ("numbers", (0.0, 0.0, 1.0), 0, 0)},
 }  # fmt: skip
 TYPES = tuple(FIELDS)
-LABELS = {"track_to": "Track To", "damped_track": "Damped Track", "locked_track": "Locked Track", "follow_path": "Follow Path",
+LABELS = {"copy_location": "Copy Location", "copy_rotation": "Copy Rotation", "copy_scale": "Copy Scale", "copy_transforms": "Copy Transforms", "limit_distance": "Limit Distance",
+          "limit_location": "Limit Location", "limit_rotation": "Limit Rotation", "limit_scale": "Limit Scale", "floor": "Floor", "track_to": "Track To", "damped_track": "Damped Track", "locked_track": "Locked Track", "follow_path": "Follow Path",
           "lag": "Lag", "spring": "Spring", "joint": "Joint"}  # fmt: skip
 TRACKS = ("track_to", "damped_track", "locked_track")
+COPIES = ("copy_location", "copy_rotation", "copy_scale", "copy_transforms", "limit_distance", "floor")
+LIMITS = ("limit_location", "limit_rotation", "limit_scale")
 KEYED = ("influence", "offset", "offset_factor", "value", "value_2", "value_3")
 MOST = 32  # constraints on one object
 BLOCK = 240  # frames: a trail starts at a whole number of these, so the frames after share it
@@ -134,15 +148,38 @@ def check_one(c) -> dict:
         raise ConstraintError(f"{c['type']}: id is small letters, digits and _; got {out.get('id')!r}")
     if len(of(out, "place_offset") if c["type"] == "follow_path" else (0, 0, 0)) != 3:
         raise ConstraintError("follow_path: place_offset is [side, along, up] in meters")
+    if c["type"] in ("limit_location", "limit_rotation"):
+        for a in PLAIN:
+            if of(out, f"use_min_{a}") and of(out, f"use_max_{a}") and of(out, f"min_{a}") > of(out, f"max_{a}"):
+                raise ConstraintError(f"{c['type']}: min_{a} can't be above max_{a}")
+    if c["type"] == "limit_scale" and of(out, "use_min") and of(out, "use_max") and of(out, "least") > of(out, "most"):
+        raise ConstraintError("limit_scale: least can't be above most")
     if c["type"] == "joint":
         if len(of(out, "anchor")) != 3 or len(of(out, "axis")) != 3 or not np.linalg.norm(of(out, "axis")) > 1e-6:
             raise ConstraintError("joint: anchor is [x, y, z] in meters and axis a direction [x, y, z], not all 0")
         if of(out, "lower") > of(out, "upper") or of(out, "lower_2") > of(out, "upper_2"):
             raise ConstraintError("joint: lower can't be above upper")
-    pair = {"track_to": ("track_axis", "up_axis"), "locked_track": ("track_axis", "lock_axis"), "follow_path": ("forward_axis", "up_axis")}.get(c["type"])
+    pair = AXES.get(c["type"])
     if pair and of(out, pair[0])[-1] == of(out, pair[1])[-1]:
-        raise ConstraintError(f"{c['type']}: {pair[0]} and {pair[1]} can't be the same axis")
+        said = [w.replace("_", " ").title() for w in (c["type"], *pair)]
+        raise ConstraintError(f"{said[0]}: {said[1]} and {said[2]} can't be the same axis")
     return out
+
+
+AXES = {"track_to": ("track_axis", "up_axis"), "locked_track": ("track_axis", "lock_axis"), "follow_path": ("forward_axis", "up_axis")}
+
+
+def trade(type: str, now: dict, given: dict) -> dict:
+    """``given`` (new settings over ``now``, every one of them there), where one axis was set to the letter of the other: the other takes
+    the letter it had. Track Z with Up Z was refused, and the way there led over a third axis (testers, round ten)."""
+    pair = AXES.get(type)
+    if pair is None or (pair[0] in given) == (pair[1] in given):
+        return given
+    a, b = pair if pair[0] in given else pair[::-1]
+    new, was, other = str(given[a]), str(now[a]), str(now[b])
+    if new[-1:] != other[-1] or was[-1] == other[-1]:
+        return given
+    return {**given, b: other[:-1] + was[-1]}
 
 
 def check(v) -> list[dict]:
@@ -285,6 +322,66 @@ def _track(at: Places, c: dict, Mt: np.ndarray) -> Change | None:
             w = _across(R @ e, v)
         assert w is not None
     return p, _basis(v, w) @ _basis(e, f).T @ R.T, 1.0
+
+
+def _copy(at: Places, c: dict, Mt: np.ndarray) -> Change | None:
+    """The Copy constraints, Limit Distance and Floor: what depends on where the target is. Scale is one number, the size of the whole."""
+    from ..rig.bone_constraints import from_euler, to_euler
+    from .attach import split
+
+    there = at.place(c.get("target", ""), at.kind(c.get("target", ""), c.get("part", "")), c.get("part", ""))
+    if there is None:
+        return None
+    p, q, still = Mt[:3, 3], there[:3, 3], np.eye(3)
+    if c["type"] == "limit_distance":
+        far, how = float(of(c, "distance")), of(c, "clamp_region")
+        v = p - q
+        d = float(np.linalg.norm(v))
+        if d < 1e-12 or far <= 0.0 or (how == "inside" and d <= far) or (how == "outside" and d >= far):
+            return None
+        return q + v * (far / d), still, 1.0
+    if c["type"] == "floor":
+        k, up = "xyz".index(of(c, "side")[-1]), of(c, "side")[0] != "-"
+        level, to = q[k] + of(c, "gap") * (1.0 if up else -1.0), p.copy()
+        to[k] = max(p[k], level) if up else min(p[k], level)
+        return to, still, 1.0
+    if c["type"] == "copy_scale":
+        own, k = split(Mt)[2], split(there)[2] ** float(of(c, "power"))
+        return p, still, k if of(c, "add_own") else k / own
+    if c["type"] == "copy_transforms":
+        return q, split(there)[1] @ split(Mt)[1].T, split(there)[2] / split(Mt)[2]
+    use, flip = ([bool(of(c, f"{w}_{a}")) for a in PLAIN] for w in ("use", "invert"))
+    if c["type"] == "copy_location":
+        return np.where(use, np.where(flip, -q, q) + (p if of(c, "add_own") else 0.0), p), still, 1.0
+    own = split(Mt)[1]
+    e0 = to_euler(own)
+    e = to_euler(split(there)[1], near=e0)
+    e = np.where(use, np.where(flip, -e, e) + (e0 if of(c, "add_own") else 0.0), e0)
+    return p, from_euler(e) @ own.T, 1.0
+
+
+def _limit(c: dict, Mt: np.ndarray) -> Change:
+    from ..rig.bone_constraints import from_euler, to_euler
+    from .attach import split
+
+    if c["type"] == "limit_scale":
+        k = own = split(Mt)[2]
+        k = max(k, of(c, "least")) if of(c, "use_min") else k
+        k = min(k, of(c, "most")) if of(c, "use_max") else k
+        return Mt[:3, 3], np.eye(3), k / own
+
+    def held_in(v: np.ndarray) -> np.ndarray:
+        for i, a in enumerate(PLAIN):
+            if of(c, f"use_min_{a}"):
+                v[i] = max(v[i], of(c, f"min_{a}"))
+            if of(c, f"use_max_{a}"):
+                v[i] = min(v[i], of(c, f"max_{a}"))
+        return v
+
+    if c["type"] == "limit_location":
+        return held_in(Mt[:3, 3].copy()), np.eye(3), 1.0
+    own = split(Mt)[1]
+    return Mt[:3, 3], from_euler(np.radians(held_in(np.degrees(to_euler(own))))) @ own.T, 1.0
 
 
 def along(c: dict, frame: float, offset: float, factor: float) -> float:
@@ -571,7 +668,7 @@ def apply(at: Places, name: str, F: np.ndarray, stop: int | None = None) -> np.n
             continue
         Mt = F @ own
         kind = c["type"]
-        got = _track(at, c, Mt) if kind in TRACKS else _join(at, c, F, Mt, name) if kind == "joint" else _follow(at, c, name) if kind == "follow_path" else _trail(at, c, Mt, name, i)
+        got = _track(at, c, Mt) if kind in TRACKS else _copy(at, c, Mt) if kind in COPIES else _limit(c, Mt) if kind in LIMITS else _join(at, c, F, Mt, name) if kind == "joint" else _follow(at, c, name) if kind == "follow_path" else _trail(at, c, Mt, name, i)
         if got is None:
             continue
         to, turn, size = got

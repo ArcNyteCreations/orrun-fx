@@ -243,9 +243,9 @@ __all__ = ["BAND_CELLS", "AcidBath", "AcidSpray", "GasHeat", "MeltResult", "Torc
            "melt"]
 
 
-# -- a melt over a shot (the Field Melt node) -------------------------------------------------------------------
+# -- a melt over a shot (the Melt node) -------------------------------------------------------------------
 def parse_heat(text: str) -> list[Torch | dict]:
-    """The Field Melt node's heat list (JSON): [{"kind": "torch", "at", "direction", "power", "radius", "start",
+    """The Melt node's heat list (JSON): [{"kind": "torch", "at", "direction", "power", "radius", "start",
     "end"}, ...], times in seconds from the start of the shot."""
     import json
 
@@ -439,7 +439,7 @@ class GasHeat:
 
 
 def gas_heat_entry(gas: GasHeat, start: float, end: float) -> dict:
-    """A Field Melt heat list entry for a gas snapshot (compact: integer voxels, whole kelvin)."""
+    """A Melt heat list entry for a gas snapshot (compact: integer voxels, whole kelvin)."""
     ijk = np.asarray(gas.ijk, np.int64).reshape(-1, 3)
     return {"kind": "gas", "start": float(start), "end": float(end), "origin": [float(v) for v in gas.origin],
             "dx": float(gas.dx), "ambient": float(gas.ambient), "ijk": ijk.reshape(-1).tolist(),
@@ -548,7 +548,7 @@ def dissolve(f: FieldModel, acid, material, duration: float, cell: float = 0.002
 
 
 def parse_jets(text: str) -> list[dict]:
-    """The Field Erode node's jets (JSON): [{"at", "direction", "speed", "radius", "start", "end", "at_end"},
+    """The Erode node's jets (JSON): [{"at", "direction", "speed", "radius", "start", "end", "at_end"},
     ...]: with ``at_end`` the nozzle moves in a straight line from at to at_end between start and end."""
     import json
 

@@ -450,15 +450,14 @@ class Run:
         h.wait(lambda: w.edit_mode.mode == "sculpt" if hasattr(w.edit_mode, "mode") else sm.active, "Sculpt mode")
         h.idle()
         f = box.radial
-        h.drag((f.width() * 0.3, f.height() / 2), (f.width() * 0.3 + 70, f.height() / 2), widget=f)
-        h.wait(lambda: sm.radial > 1, "dragging Radial copies to change them", 5)
+        h.drag((f.width() * 0.05, f.height() / 2), (f.width() * 0.05 + 60, f.height() / 2), widget=f)
+        h.wait(lambda: sm.radial > 1, "dragging Radial to change it", 5)
         dragged, copies = sm.radial, 6  # the drag can reach 64, which only makes the stroke slow
         sm.set_radial(copies)
-        axis = sm.radial_axis
-        h.button(box.radial_axis)
-        assert sm.radial_axis != axis, "the axis button does nothing"
-        while sm.radial_axis != "z":
-            h.button(box.radial_axis)
+        for axis in "xz":
+            box.radial_axis.setCurrentIndex("xyz".index(axis))
+            box.radial_axis.activated.emit("xyz".index(axis))
+            assert sm.radial_axis == axis, "the axis list does nothing"
         h.button(box.group_buttons["Add"])
         h.button(box.brush_buttons["clay"])
         W, H = self.v.width(), self.v.height()

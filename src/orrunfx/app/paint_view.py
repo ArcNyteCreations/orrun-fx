@@ -33,7 +33,7 @@ class Pack:
     keys: np.ndarray  # (bricks,) uint32, sorted within a part
     bricks: np.ndarray  # (bricks, 2) uint32: the facings it has tiles for, its first tile
     texels: dict  # channel -> (texels,) uint32
-    painted: bool  # Field Paint's: Solid shows it too
+    painted: bool  # Paint Surface's: Solid shows it too
     stores: tuple
     blocks: tuple  # each store's tiles as stored, to find what the next stroke changed
     before: weakref.ref | None = None  # the pack this one was made from
@@ -209,7 +209,7 @@ def of_field(f) -> Pack | None:
 
 
 def is_painted(f) -> bool:
-    """Whether a Field Paint node made ``f``."""
+    """Whether a Paint Surface node made ``f``."""
     from ..core.field_nodes import unpainted
 
     return unpainted(f) is not f
