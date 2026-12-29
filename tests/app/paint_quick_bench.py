@@ -97,9 +97,10 @@ def main() -> dict:
     f0 = shot.fields[0]
     out["final"] = [st.tile_channels["colour"].r for st in ([f0.store] if f0.parts is None else [p[0] for p in f0.parts])]
     held[0] = True
+    batches.clear()
     e.paint_set_layer("box", 0, {"opacity": 0.9})
     w._refresh_flags()
-    until(lambda: look().endswith("-quick") and views[-1] != first)
+    until(lambda: look().endswith("-quick") and views[-1] != first and batches)  # on a busy machine the fine cook starts well after the quick picture shows
     first = views[-1]
     batches.clear()
     stopped.clear()
