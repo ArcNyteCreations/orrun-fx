@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-import time
-
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
@@ -12,6 +10,7 @@ from PySide6.QtWidgets import QApplication
 
 from orrunfx.app import start_screen as SS
 from orrunfx.app.main_window import MainWindow
+from orrunfx_testing import wait_until
 
 pytest.importorskip("pydantic_monty")
 
@@ -31,12 +30,8 @@ def stage(app):
     w.close()
 
 
-def until(app, ok, seconds=30.0):
-    end = time.monotonic() + seconds
-    while not ok():
-        assert time.monotonic() < end, "timed out"
-        app.processEvents()
-        time.sleep(0.01)
+def until(app, ok):
+    wait_until(ok, 30.0, pump=app.processEvents)
 
 
 def test_the_lesson_opens_from_the_start_screen_and_help(stage, app):

@@ -41,7 +41,7 @@ class Lesson(DLG.StageDialog):
         self.pages, self.at, self.building = pages(), 0, ""
         lay = QVBoxLayout(self)
         self.head = QLabel()
-        self.head.setStyleSheet(f"color:{TOKENS['text.hi']}; font-size:16px; font-weight:600")
+        self.head.setStyleSheet(f"color:{TOKENS['text.hi']}; font-size:17px; font-weight:600")
         lay.addWidget(self.head)
         self.text = QTextBrowser()
         self.text.setAccessibleName(NAME)
