@@ -24,12 +24,13 @@ sys.path.insert(0, str(ROOT / "src"))
 from kernel_times import fitted  # noqa: E402  (beside this script)
 
 from orrunfx.core.commands import Engine  # noqa: E402
+from orrunfx.simkit import awake  # noqa: E402
 
 FRAMES = int(os.environ.get("FRAMES", "12"))
 CASES = [tuple(c.split("/")) for c in os.environ.get("CASES", "tunic/woman").split(",")]
 
 # what runs beside the simulation: through what, ms of work, ms of rest
-WAYS = {"nothing": None, "CUDA 1 in 10": ("CUDA", 1, 9), "CUDA 1 in 3": ("CUDA", 1, 2), "CUDA all the time": ("CUDA", 1, 0),
+WAYS = {"nothing": None, "as the app does it": None, "CUDA 1 in 10": ("CUDA", 1, 9), "CUDA 1 in 3": ("CUDA", 1, 2), "CUDA all the time": ("CUDA", 1, 0),
         "Vulkan 1 in 10": ("Vulkan", 1, 9), "Vulkan 1 in 3": ("Vulkan", 1, 2), "Vulkan all the time": ("Vulkan", 1, 0), "nothing, again": None}  # fmt: skip
 
 
@@ -119,6 +120,7 @@ class Clock(threading.Thread):
 
 
 def play(case, way: str) -> None:
+    awake._off = way != "as the app does it"  # (simkit/awake.py)
     beside = Beside(*WAYS[way]) if WAYS[way] else None
     e = Engine()
     e.load_scene(fitted(*case))

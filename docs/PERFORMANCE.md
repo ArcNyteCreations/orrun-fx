@@ -8,6 +8,14 @@ How Orrastra stays fast, and the numbers behind each choice.
 everything is simulated whatever the views show, so a re-run is the same: use it for film caches, renders and regression tests.
 The shaders themselves run in a fixed order either way.
 
+## The card stays awake while a simulation runs
+
+An NVIDIA driver takes the thousands of tiny jobs of a simulation for idling and leaves the card at a sixth of its clock. So while
+simulations run, Orrastra clears a small piece of the card's memory a hundred times a second beside them (`simkit/awake.py`): a tunic on a
+walking person went from 3.5 s to 0.7 s a frame on an RTX 4080. It starts after half a second of steady work, stops a second after the
+last, needs nothing but the driver, and does nothing on other makers' cards. It takes about 45 W more while it runs, and some of the
+card's memory until ten seconds after. `ORRUNFX_CARD_AWAKE=0` turns it off.
+
 ## Geometry cooks and the compiled core
 
 Big geometry cooks were slow because of Python habits, not because of Python itself. Transform Geometry

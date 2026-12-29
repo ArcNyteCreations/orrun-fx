@@ -35,7 +35,7 @@ from orrunfx.solvers import cloth_unified  # noqa: E402
 FRAMES = int(os.environ.get("FRAMES", "16"))
 CASES = [tuple(c.split("/")) for c in os.environ.get("CASES", "tunic/woman,layers/man").split(",")]
 # solver steps a frame, Newton steps, rounds of the linear solve
-WAYS = {"truth": (24, 6, 90), "as it is": (24, 2, 30), "15 rounds": (24, 2, 15), "8 rounds": (24, 2, 8), "as it is, again": (24, 2, 30),
+WAYS = {"truth": (24, 6, 90), "as it is": (24, 2, 30), "20 rounds": (24, 2, 20), "15 rounds": (24, 2, 15), "8 rounds": (24, 2, 8),
         "one Newton step": (24, 1, 30), "12 steps": (12, 2, 30), "as it is, at the end": (24, 2, 30)}  # fmt: skip
 
 spent = {"card": 0.0, "core": 0.0, "submits": 0, "matrix": 0.0}

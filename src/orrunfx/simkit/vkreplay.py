@@ -31,6 +31,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import awake
+
 _VP = C.c_void_p
 _U32 = C.c_uint32
 _U64 = C.c_uint64
@@ -301,6 +303,7 @@ class Replay:
         self.modules: dict[str, dict[str, Kernel]] = {}  # prims.Kernels: a shader file's kernels by entry point
         self._recordings: list[Recording] = []
         self.timestamp_ns = 1e9 / float(device.info.timestamp_frequency)
+        self.adapter = str(device.info.adapter_name)
 
     def kernel(self, program, entry: str | None = None) -> Kernel:
         """``program``: a linked spy.ShaderProgram, or a module (``entry`` then names the entry point)."""
@@ -455,6 +458,7 @@ class Recording:
         assert not self.open, "end() the recording first"
         if self.in_flight:
             self.wait()
+        awake.working(self.rp.adapter)
         a = self.api
         cbs = (_VP * 1)(self.cb)
         _ok("vkQueueSubmit", a.QueueSubmit(a.queue, 1, C.byref(_SubmitI(4, None, 0, None, None, 1, cbs, 0, None)),
