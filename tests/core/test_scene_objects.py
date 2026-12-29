@@ -336,3 +336,95 @@ def test_a_stretch_changes_a_keyed_size():
     e.set_keyframe(base, f"{param}.x", 0, x)
     e.transform_object(r["id"], scale=[2, 1, 1], frame=0)
     assert np.isclose(G.Graph(e.scene.graph).channel_value(base, f"{param}.x", 0.0), 2 * x)
+
+
+def _of_node_by_hand(g, node):
+    """The definition: the object a node ends, else the smallest one it is a step of."""
+    ends = {k: r["node"] for k, r in SO.records(g).items() if r.get("node") in g["nodes"]}
+    for k, n in ends.items():
+        if n == node:
+            return k
+    into = SO._feeds(g)
+    inside = [(len(up), k) for k, n in ends.items() if node in (up := SO.upstream(g, n, into))]
+    return min(inside)[1] if inside else None
+
+
+def test_who_owns_each_node_and_what_uses_what():
+    """Asked about a whole graph at once (a set of 2,400 objects), the answers are the ones asked one by one."""
+    from orrunfx.core import attach as AT
+
+    e = Engine()
+    ids = [e.add_shape(k, n) for k, n in (("field_box", "Crate"), ("field_sphere", "Ball"), ("field_torus", "Ring"))]
+    e.create_node("field_boolean", "join")
+    for r, s in zip(ids[:2], ("a", "b"), strict=True):
+        e.connect(r["node"], "field", "join", s)
+    e.set_node_flag("join", "display")
+    e.create_node("field_box", "loose")
+    g = e.scene.graph
+    owners = SO.Owners(g)
+    assert [owners.of(k) for k in g["nodes"]] == [_of_node_by_hand(g, k) for k in g["nodes"]] == [SO.of_node(g, k) for k in g["nodes"]]
+    assert owners.of(None) is None and owners.of("nothing") is None
+    ends = {k: r["node"] for k, r in SO.records(g).items()}
+    held = {k: SO.upstream(g, n, SO._feeds(g)) for k, n in ends.items()}
+    want = {k: min(over, key=lambda o: len(held[o])) for k, n in ends.items() if (over := [o for o in ends if o != k and n in held[o]])}
+    assert SO.parents(g) == want
+    assert AT.starts(g, g["nodes"]) == {k: g["nodes"][AT.chain(g, k)[-1]]["type"] for k in g["nodes"]}
+
+
+def test_the_window_is_told_only_about_the_nodes_that_changed():
+    e = Engine()
+    e.new_scene()
+    for i in range(4):
+        e.create_node("field_box", f"b{i}")
+    was = e.graph_shown()
+    assert was == e.describe_graph()
+
+    def told_anew(change):
+        nonlocal was
+        change()
+        now = e.graph_shown()
+        assert now == e.describe_graph()
+        before = {n["id"]: n for n in was["nodes"]}
+        was = now
+        return [n["id"] for n in now["nodes"] if before.get(n["id"]) is not n]
+
+    assert told_anew(lambda: None) == []
+    assert told_anew(lambda: e.set_node_param("b1", "size", [1.0, 2.0, 3.0])) == ["b1"]
+    assert told_anew(lambda: e.set_node_flag("b2", "display")) in (["b2"], ["b2", "b3"], ["b0", "b2"])
+    assert told_anew(lambda: e.delete_node("b0")) == [] and "b0" not in e._told
+    assert told_anew(e.undo) == ["b0"]
+
+
+def test_many_objects_asked_for_in_one_pass_look_through_the_graph_once(monkeypatch):
+    from orrunfx.core import nodegraph as G
+
+    e = Engine()
+    ks = [e.add_shape("field_box", f"B{i}")["node"] for i in range(5)]
+    alone = [e.field(k).bounds() for k in ks]
+    e._geo_cache.clear()
+    looks, was = [], G.Graph._data_links
+    monkeypatch.setattr(G.Graph, "_data_links", lambda self: looks.append(1) or was(self))
+    with e.one_pass(e.scene.graph, 0.0):
+        together = [e.field(k).bounds() for k in ks]
+    assert len(looks) == 1
+    assert np.array_equal(alone, together)
+    e.field(ks[0], 1.0)  # after it, and at another frame, each looks for itself again
+    assert len(looks) == 2
+
+
+def test_one_pass_goes_on_when_a_place_can_not_be_worked_out(monkeypatch):
+    from orrunfx.core import nodegraph as G
+    from orrunfx.core import scene_view
+
+    e = Engine()
+    k = e.add_shape("field_box", "B")["node"]
+    was = scene_view.for_picture
+
+    def broken(*a, **kw):
+        raise G.GraphError("division by zero")
+
+    monkeypatch.setattr(scene_view, "for_picture", broken)
+    with e.one_pass(e.scene.graph, 0.0):
+        assert e.field(k) is None
+        monkeypatch.setattr(scene_view, "for_picture", was)
+        assert e.field(k) is not None

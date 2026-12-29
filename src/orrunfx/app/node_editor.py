@@ -844,6 +844,7 @@ class NodeView(QGraphicsView):
         self._items_rect: QRectF | None = None  # what the nodes and decor cover (None: measure again)
         self._index_rect: QRectF | None = None  # the scene's own rect (_keep_index_rect)
         self._n_stale = 0  # how many nodes are not laid out for this level yet (NodeItem.stale)
+        self._framing = False  # the view is moving to a new graph's nodes, which are laid out once it is there
         self._grid: tuple | None = None  # (key, tiled grid brush)
         self._model_gen = 0  # bumped by set_graph and set_status (the path bar's totals)
         self._model_gen_graph = 0
@@ -901,12 +902,14 @@ class NodeView(QGraphicsView):
         if had_items:
             self.centerOn(shown.center())
         now = self.mapToScene(self.viewport().rect()).boundingRect()
+        self._framing = spots is None  # (every node is laid out below: not on the way there too)
         if not self.user_view and not now.contains(items):
             # only when something is out of view: pan just enough if it all fits, else frame (zoom out)
             if had_items and items.width() + 80 <= now.width() and items.height() + 80 <= now.height():
                 self.ensureVisible(items, 40, 40)
             else:
                 self.frame_all()
+        self._framing = False
         if spots is None or len(spots) > self.CHUNK:
             self._fit_all()
         else:  # an edit: the changed cards, and those whose room below it can change
@@ -1472,7 +1475,7 @@ class NodeView(QGraphicsView):
 
         Only the nodes on screen (and a margin) are laid out now; the rest when they scroll into view
         (refresh_visible) or when anything reads their layout (NodeItem.lay), so opening a big
-        graph costs the nodes shown, not all of them. A hidden view lays everything out at once."""
+        graph costs the nodes shown, not all of them. A hidden view lays a small graph out at once."""
         for it in self.items_by_id.values():
             it.stale = True
         self._n_stale = len(self.items_by_id)
@@ -1505,9 +1508,9 @@ class NodeView(QGraphicsView):
     def refresh_visible(self, margin: bool = True) -> None:
         """Lay out the stale nodes now on screen and LAYOUT_MARGIN around it (see _fit_all). While the wheel
         turns only the screen itself: the margin waits for the wheel to rest."""
-        if self._n_stale <= 0:
+        if self._n_stale <= 0 or self._framing:
             return
-        if self.isVisible():
+        if self.isVisible() or len(self.items_by_id) > self.LAY_ALL:
             r = self.mapToScene(self.viewport().rect()).boundingRect()
             m = self.LAYOUT_MARGIN if margin else 0.0
             todo = [i for i in self.scene().items(r.adjusted(-m, -m, m, m), BOUNDS) if isinstance(i, NodeItem)
@@ -1544,12 +1547,16 @@ class NodeView(QGraphicsView):
         bottom = max(self.items_rect().bottom(), y + 2)
         best = None
         pad = L.SOCKET + 30
-        for o in self.scene().items(QRectF(QPointF(x0 - pad, y + 1), QPointF(x1 + pad, bottom)), BOUNDS):
-            if o is it or not isinstance(o, NodeItem):
-                continue
-            oy, ox = o.y(), o.x()
-            if oy >= y + 1 and ox < x1 and ox + w > x0 and (best is None or oy < best):
-                best = oy
+        start, reach = y + 1, 600.0
+        while best is None and start < bottom:  # a stretch at a time: a column of thousands of nodes is not looked through to its end
+            end = min(start + reach, bottom)
+            for o in self.scene().items(QRectF(QPointF(x0 - pad, start), QPointF(x1 + pad, end)), BOUNDS):
+                if o is it or not isinstance(o, NodeItem):
+                    continue
+                oy, ox = o.y(), o.x()
+                if y + 1 <= oy <= end and ox < x1 and ox + w > x0 and (best is None or oy < best):  # (below ``end`` one may be missed that is nearer)
+                    best = oy
+            start, reach = end, reach * 4
         return max(0.0, best - top - 16) if best is not None else float("inf")
 
     # -- previews (P) ---------------------------------------------------------------------

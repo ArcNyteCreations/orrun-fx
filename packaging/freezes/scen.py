@@ -198,3 +198,8 @@ def s_looks(S):
         yield f"play {p}", lambda: w.toggle_play(), 4
         yield f"stop {p}", lambda: w.stop(), None
         yield from modes(p)
+def s_scene(S):
+    """A scene file of your own: FZ_SCENE=path. In Lit, as it is while its objects are still being worked out."""
+    w = S.w
+    yield "open the scene", lambda: (w.set_shading("lit"), w.send("load_scene", path=os.environ["FZ_SCENE"])), float(os.environ.get("FZ_WAIT", "60"))
+    yield "look around", lambda: S.drag((.3, .5), (.7, .5), Qt.MiddleButton), 10

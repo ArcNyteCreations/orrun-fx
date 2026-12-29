@@ -71,6 +71,9 @@ PROGRAMS = {
 }
 FILM_PROGRAMS = frozenset({"sky", "ground", "lit", "depth", "glass", "sphere_shadow", "tonemap",
                            "field", "sphere_lit", "falling", "haze"})
+FIELD_COST = 40_000  # what tracing one field weighs against triangles, where a frame draws only so many (lamps.FRAME_TRIANGLES)
+HOLD_NEW = 16  # fields out of sight whose bricks go to the card in one frame
+EYE = np.eye(4)
 OPAQUE = State()
 OVERLAY = State(blend=True, depth_write=False, normals=False)
 ON_TOP = State(blend=True, depth_test=False, depth_write=False, normals=False)
@@ -239,6 +242,13 @@ class Raster:
         return bool((q[:, 0] > w).all() or (q[:, 0] < -w).all() or (q[:, 1] > w).all() or (q[:, 1] < -w).all()
                     or (q[:, 2] > w).all() or (q[:, 2] < 0.0).all())
 
+    def unseen(self, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
+        """Which of the boxes from ``lo`` to ``hi`` ((n, 3) each) lie wholly outside what this pass's camera sees."""
+        pick = np.array([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)], bool)
+        q = np.where(pick[None], hi[:, None], lo[:, None]) @ self.view_proj[:, :3].T + self.view_proj[:, 3]
+        x, y, z, w = np.moveaxis(q, -1, 0)
+        return np.any([(o).all(1) for o in (x > w, x < -w, y > w, y < -w, z > w, z < 0.0)], axis=0)
+
     def no_wet_map(self):
         """The wet-ground map of a scene without weather."""
         if getattr(self, "_no_wet", None) is None:
@@ -347,23 +357,27 @@ class Raster:
         film = (self.film_block or self._default_film()) if prog in FILM_PROGRAMS else None
         b = self._bound
         if b and b[0] is pipe and b[1] is self._frame and b[2] is film:
-            cur = b[3]  # like the last draw but for its own block: the blocks they share are still in place
+            cur, last = b[3], b[4]  # like the last draw but for its own block: the blocks they share are still in place
         else:
             cur = spy.ShaderCursor(self.rp.bind_pipeline(pipe))
             for k, v in self._frame.items():
                 cur["F"][k] = v
             for k, v in (film or {}).items():
                 cur["G"][k] = v
-            self._bound = (pipe, self._frame, film, cur)
+            last = {}
+            self._bound = (pipe, self._frame, film, cur, last)
         e = self._empty_bufs()
         dd = cur["D"]
-        full: dict[str, Any] = {"model": np.eye(4), "base": (1, 1, 1, 1), "tint": (1, 1, 1, 1), "foam": (0, 0, 0, 0),
+        full: dict[str, Any] = {"model": EYE, "base": (1, 1, 1, 1), "tint": (1, 1, 1, 1), "foam": (0, 0, 0, 0),
                 "extra": (0, 0, 0, 0), "centre": (0, 0, 0, 0), "first": 0, "indexed": 0, "stripes": 0, "flags": 0,
                 "lighting_override": 0, "alpha": 1.0, "fine": 0.0, "pos": e["f3"], "nrm": e["f3"],
                 "idx": e["u"], "val": e["f"],
                 "copies": 0, "place": e["f4"], "which": e["u"], "grown": e["f"], "tone": e["f4"]}
         full.update(d)
         for k, v in full.items():
+            if k in last and (last[k] is v or isinstance(v, (int, float, tuple)) and isinstance(last[k], (int, float, tuple)) and last[k] == v):
+                continue  # as the last draw left it
+            last[k] = v
             if k == "model":
                 dd[k] = spy.float4x4(np.asarray(v, np.float32))
             elif k in ("base", "tint", "foam", "extra", "centre"):
@@ -579,6 +593,16 @@ class Raster:
 
         return self.kept("field:%x" % id(packed), (packed,), make)
 
+    def hold(self, lives) -> None:
+        """Keep the bricks of fields that this frame leaves out (``unseen``) on the card, and take a few new ones there: a turn
+        of the camera must not wait for all of them at once."""
+        new = 0
+        for lv in lives:
+            there = "field:%x" % id(lv.packed) in self._kept
+            if there or new < HOLD_NEW:
+                new += not there
+                self._field_textures(lv.packed)
+
     def _paint_buffers(self, pack) -> tuple:
         """The buffers of a paint_view.Pack. After a brush stroke only the texels it changed go up."""
         name = "paint:%x" % id(pack.keys)  # (a stroke's pack shares its bricks with the one before)
@@ -617,6 +641,7 @@ class Raster:
         places = [np.eye(4)] if places is None else places
         if self._noted((live.packed,), np.asarray(places, np.float32).tobytes()):
             return
+        self.triangles += FIELD_COST * len(places)
         spy = self.spy
         pack = getattr(live, "paint", None)
         if mode not in (0, 3) or look or not paint or (pack is not None and mode == 0 and not pack.painted):

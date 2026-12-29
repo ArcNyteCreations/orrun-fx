@@ -271,11 +271,11 @@ def _models(engine, out: dict, detail: int = 0, frame: float | None = None, focu
     at = frame if frame is not None else engine.sim.frame if engine.sim is not None else 0
     first = graph.get("display")
     nodes = [first] if first in graph["nodes"] and SO.display_shown(graph) else []
-    bare = _bare(graph)
+    bare, owners = _bare(graph), SO.Owners(graph)
     for k in nodes + [k for k in SO.shown(graph) if k not in nodes]:
         if not any(s.type in ("field", "geometry") for s in type_for(graph["nodes"][k]).outputs):
             continue  # a body or a solver: drawn from the simulation
-        name = SO.of_node(graph, k) or k
+        name = owners.of(k) or k
         try:
             had, look = len(out["models"]), SO.look(graph, name)
             real = QColor.fromRgbF(*(min(1.0, max(0.0, float(c))) for c in look["colour"][:3])).name() if paint and look.get("colour") else None

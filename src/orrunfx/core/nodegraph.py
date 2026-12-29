@@ -978,6 +978,22 @@ class Graph:
         self.data = data if data is not None else empty()
         self._forked = False  # True: node dicts not in _owned are shared with the graph this was forked from
         self._owned: set[str] = set()
+        self._wires: dict | None = None  # by_input, for a graph that no longer changes (settled)
+
+    def settled(self) -> Graph:
+        """This graph, promised not to change any more: its wires are looked up once for all the nodes cooked from it."""
+        if self._wires is None:
+            self._wires = self.by_input()
+        return self
+
+    def by_input(self) -> dict[tuple[str, str], list[dict]]:
+        """The wires that carry data, by the (node, input) they go into."""
+        if self._wires is not None:
+            return self._wires
+        out: dict[tuple[str, str], list[dict]] = {}
+        for e in self._data_links():
+            out.setdefault((e["to"], e["in"]), []).append(e)
+        return out
 
     @classmethod
     def fork(cls, data: dict | None) -> Graph:
@@ -1533,7 +1549,16 @@ class Graph:
         self.data["links"] = [e for e in self.links if not _same(e, link)]
 
     def _data_links(self) -> list[dict]:
-        return [e for e in self.links if self.type_of(e["from"]).output(e["out"]).type not in RELATION_TYPES]
+        data: dict[tuple, bool] = {}  # (type, version, output) -> whether it carries data: asked once, not once per wire
+        out = []
+        for e in self.links:
+            n = self._node(e["from"])
+            key = (n["type"], n.get("version", 1), e["out"])
+            if key not in data:
+                data[key] = type_for(n).output(e["out"]).type not in RELATION_TYPES
+            if data[key]:
+                out.append(e)
+        return out
 
     def _reaches(self, start: str, goal: str) -> bool:
         succ: dict[str, list[str]] = {}  # one pass over the wires, not one per node visited
@@ -1948,9 +1973,16 @@ class Graph:
         return out
 
     # -- description -------------------------------------------------------------------------------
-    def describe(self) -> dict:
-        """The graph for a node editor or an agent: nodes with their sockets and parameters, and edges."""
-        nodes = [self.describe_node(k) for k in self.nodes]
+    def describe(self, told: dict | None = None) -> dict:
+        """The graph for a node editor or an agent: nodes with their sockets and parameters, and edges. ``told``
+        keeps the records between calls for one who only reads them: an edit shares the nodes it leaves alone
+        (``fork``), and those answer with the record of the last time."""
+        if told is None:
+            nodes = [self.describe_node(k) for k in self.nodes]
+        else:
+            nodes = [self._told(k, told) for k in self.nodes]
+            for k in [k for k in told if k not in self.nodes]:
+                del told[k]
         edges = [{**e, "fixed": False} for e in self.links]
         out = {"nodes": nodes, "edges": edges}
         for key in ("boxes", "notes"):  # network boxes and sticky notes (core/network_edit.py)
@@ -1961,6 +1993,15 @@ class Graph:
         if self.display_node():
             out["display"] = self.display_node()
         return out
+
+    def _told(self, k: str, told: dict) -> dict:
+        n = self._node(k)
+        t = type_for(n)
+        made_from = (n, t, NODE_TYPES[t.name], self.data.get("display") == k, SO.node_name(self.data, k))
+        was = told.get(k)
+        if was is None or not all(a is b for a, b in zip(was[0][:4], made_from, strict=False)) or was[0][4] != made_from[4]:
+            was = told[k] = (made_from, self.describe_node(k))
+        return was[1]
 
     def describe_node(self, k: str) -> dict:
         """One node as ``describe`` lists it, without walking the rest of the graph."""
@@ -2021,9 +2062,7 @@ class _Run:
         self.it = 0  # the zone pass this run cooks (I in expressions); a zone forks a run per pass
         self.dt: float | None = None  # a simulation zone's step, seconds
         self.memo: dict = {}  # per pass facts that only depend on the wiring (zone bodies, core/zones.py)
-        self.by_input: dict[tuple[str, str], list[dict]] = {}
-        for e in graph._data_links():  # index once: looking wires up per node was quadratic in big graphs
-            self.by_input.setdefault((e["to"], e["in"]), []).append(e)
+        self.by_input = graph.by_input()  # index once: looking wires up per node was quadratic in big graphs
 
     def fork(self, frame: float | None = None, it: int = 0, dt: float | None = None, own=None) -> _Run:
         """A run for one pass of a zone: the same graph, wires and cache, at ``frame`` (default this run's) with

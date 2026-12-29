@@ -257,6 +257,11 @@ class ViewportControls(ViewPanes):
 
     def render_look(self):
         """The Look Lit and Rendered light the scene with (``_whole_look``), with one lamp alone while it is on Solo."""
+        return self.frame_look or self._look_now()
+
+    frame_look: Any = None  # that Look while one frame is drawn, which asks for each object in each lamp's shadow
+
+    def _look_now(self):
         look, name = self._whole_look(), self.solo_light
         if not name or not any(li.name == name for li in look.lights):
             return look
@@ -543,11 +548,23 @@ class ViewportControls(ViewPanes):
             return tuple(float(c) ** (1 / 2.2) for c in self.render_look().material(SHEETS[fabric].look or fabric).base_color)
         return ClothV.shade_rgb(fabric)
 
-    def object_rgb(self, name: str | None, default: tuple) -> tuple:
-        """An object's colour (sRGB) as its look says, for every mode that shows objects in their own colours."""
+    def own_look(self, name: str | None) -> dict:
+        """The look an object was given ({}: none), looked up once for each edit: every draw of every object asks."""
         from ..core import scene_objects as SO
 
-        lk = SO.look(getattr(self.scene, "graph", None), name) if self.scene is not None else {}
+        g = getattr(self.scene, "graph", None) if self.scene is not None else None
+        if not g:
+            return {}
+        was = self.__dict__.get("_own_looks")
+        if was is None or was[0] is not g:  # (an edit publishes another graph)
+            was = self._own_looks = (g, SO.Owners(g), {})
+        if name not in was[2]:
+            was[2][name] = SO.look(g, name, was[1])
+        return was[2][name]
+
+    def object_rgb(self, name: str | None, default: tuple) -> tuple:
+        """An object's colour (sRGB) as its look says, for every mode that shows objects in their own colours."""
+        lk = self.own_look(name)
         if "colour" in lk:
             return tuple(float(c) for c in lk["colour"])
         if "material" in lk:
@@ -558,9 +575,7 @@ class ViewportControls(ViewPanes):
         """The material (``look.Material`` as a dict, its colour linear) of an object that was given a look, else None."""
         from dataclasses import asdict
 
-        from ..core import scene_objects as SO
-
-        lk = SO.look(getattr(self.scene, "graph", None), name) if self.scene is not None else {}
+        lk = self.own_look(name)
         if not lk:
             return None
         d = asdict(self.render_look().material(lk.get("material", "plastic")))
@@ -1480,7 +1495,7 @@ class ViewportControls(ViewPanes):
     def _things(self, pos, forces_too: bool = False) -> list[tuple[float, str | None, bool]]:
         """(distance, the object's name in the scene, is a person) of all a ray under a screen point meets; no name: the ground.
         ``forces_too``: the boxes of wind, fans and magnets as well, which a click picks."""
-        from ..core.scene_objects import of_node
+        from ..core.scene_objects import Owners
         from .field_store import pick as pick_field
         from .picking import object_boxes, ray_obb, ray_plane_z, ray_triangle_hit
 
@@ -1490,6 +1505,7 @@ class ViewportControls(ViewPanes):
         o, d = np.asarray(o, float), np.asarray(d, float) / np.linalg.norm(d)
         data = self.scene.graph
         forces = {f.name for f in getattr(self.scene, "forces", ())}  # drawn, but nothing lies on them
+        owners = Owners(data)
         out: list[tuple[float, str | None, bool]] = []
         for n, c, R, h in object_boxes(self.scene, self.snapshot, self.unseen):
             if (forces_too or n not in forces) and (t := ray_obb(o, d, c, R, h)) is not None:
@@ -1497,12 +1513,12 @@ class ViewportControls(ViewPanes):
         for live in self.shown_fields():
             node, t = pick_field(live, o, d)
             if node is not None and t is not None:
-                out.append((float(t), of_node(data, live.node) or live.node, False))
+                out.append((float(t), owners.of(live.node) or live.node, False))
         for m in (self.overlay_display, *self.overlay_effects):  # every object of triangles, the displayed one or not
             if m is None or not len(m.tris) or (got := ray_triangle_hit(o, d, m.points, m.tris)) is None:
                 continue
             node = m.label or data.get("display")
-            out.append((got[0], of_node(data, node) or node, False))
+            out.append((got[0], owners.of(node) or node, False))
         for n, c in self.characters().items():
             mesh = c.get("mesh")
             if mesh and (got := ray_triangle_hit(o, d, mesh["points"], mesh["triangles"])) is not None:
@@ -1666,7 +1682,8 @@ class ViewportControls(ViewPanes):
             if name is not None:
                 near = next((ray_obb(o, d, c, R, h) for n, c, R, h in object_boxes(self.scene, self.snapshot,
                                                                                     self.unseen) if n == name), None)
-            lives = [lv for lv in self.shown_fields() if not self._node_locked(lv.node, skip)]
+            locked = self._node_locks(skip)
+            lives = [lv for lv in self.shown_fields() if not locked(lv.node)]
             node, near = self._mesh_at(o, d, near, skip)
             if lives:  # the fields' bricks, as drawn: the nearest one under the cursor
                 from .field_store import pick as pick_field
@@ -1709,21 +1726,24 @@ class ViewportControls(ViewPanes):
         finally:
             self.into_part = False
 
-    def _node_locked(self, node: str, skip) -> bool:
+    def _node_locks(self, skip):
+        """Whether a node belongs to an object in ``skip``, as a function of the node."""
         if not skip or self.scene is None:
-            return False
-        from ..core.scene_objects import of_node
+            return lambda node: False
+        from ..core.scene_objects import Owners
 
-        return (of_node(self.scene.graph, node) or node) in skip
+        owners = Owners(self.scene.graph)
+        return lambda node: (owners.of(node) or node) in skip
 
     def _mesh_at(self, o, d, near: float | None, skip) -> tuple[str | None, float | None]:
         """(what the nearest mesh under the ray is, its distance), or (None, ``near``): the shape under the cursor in the
         displayed object's mesh, the last node of any other object."""
         from .picking import ray_triangle_hit, shape_of
 
-        out = self._copy_hit = None
+        out, locked = None, self._node_locks(skip)
+        self._copy_hit = None
         for m in (self.overlay_display, *self.overlay_effects):
-            if m is not None and m.copies is not None and m.label and not self._node_locked(m.label, skip):
+            if m is not None and m.copies is not None and m.label and not locked(m.label):
                 got = m.copies.hit(o, d)
                 if got is not None and (near is None or got[0] < near):
                     out, near, self._copy_hit = m.label, got[0], (m.label, got[1])
@@ -1733,7 +1753,7 @@ class ViewportControls(ViewPanes):
             if hit is None or (near is not None and hit[0] >= near):
                 continue
             node = (shape_of(m, hit[1]) if m is self.overlay_display and self.overlay_field is None else None) or m.label
-            if node and not self._node_locked(node, skip):
+            if node and not locked(node):
                 out, near, self._copy_hit = node, hit[0], None
         return out, near
 
