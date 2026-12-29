@@ -249,7 +249,9 @@ def test_contact_offset_keeps_layers_apart_by_their_thickness():
         sim = Simulation(_body_scene(shirt_offset=offset))
         try:
             sim.step(24)
-            gaps.append(float(np.median(_outside(sim.solvers["cloth"], "shirt", "coat"))))
+            # where the coat lies on the shirt: without weight the rest of it floats, and its middle came out anywhere from 2.7 to 6.2 mm
+            # when the start moved by 2 micrometres
+            gaps.append(float(np.percentile(_outside(sim.solvers["cloth"], "shirt", "coat"), 10)))
         finally:
             sim.close()
     assert gaps[1] > gaps[0] + 0.004, gaps
