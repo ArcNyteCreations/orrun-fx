@@ -109,10 +109,14 @@ def test_bars_and_a_torn_plate_go_into_the_usd_cache(tmp_path):
     from orrunfx.core.commands import Engine
 
     e = Engine()
+    # short frames: the slug is through the plate in 5 ms, and every 5 mm of its way is a small step of seconds on a processor
+    # (at 24 a second this took 9 minutes on CI's machines)
+    e.set_settings(fps=80)
     e.create_object("breakable", "slab", position=[0, 0, 0.6], half_extents=[0.4, 0.05, 0.4], pieces=6, rebar=0.25, shards=0, breaks=0,
                     debris=0, dust=0)
-    e.create_object("metal_sheet", "plate", position=[3, 0, 1], size=[0.6, 0.6], rotation=[90, 0, 0], thickness=0.0015, tear=1.0)
-    e.create_object("rigid_box", "slug", position=[3, -0.12, 1], half_extents=[0.06] * 3, density=7800, velocity=[0, 40, 0])
+    e.create_object("metal_sheet", "plate", position=[3, 0, 1], size=[0.4, 0.4], rotation=[90, 0, 0], thickness=0.0015, tear=1.0,
+                    tear_size=0.02)
+    e.create_object("rigid_box", "slug", position=[3, -0.07, 1], half_extents=[0.06] * 3, density=7800, velocity=[0, 40, 0])
     e.start_recording(str(tmp_path / "r.ofxc"))
     e.step(2)
     e.export_cache(str(tmp_path / "c.usda"))
