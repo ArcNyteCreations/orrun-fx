@@ -20,9 +20,9 @@ Surf read_card(Card w, float3 n, float u)
     s.n = normalize(n + float3(k.w & m, (k.w >> sh) & m, (k.w >> (2 * sh)) & m) / float(m) - 0.5); return s;
 }
 // the card for a patch about ``wide`` across; false if there is none yet
-bool card_at(uint look, float3 p, float3 n, float wide, bool ask, inout uint rng, out Surf s)
+bool card_at(uint look, float3 p, float3 n, float wide, float blend, bool ask, inout uint rng, out Surf s)
 {
-    int lv = clamp(int(floor(log2(wide))), -13, -4); float size = exp2(float(lv)); float3 t = tangent(n), b = cross(n, t), q = p + (t * (rnd(rng) - 0.5) + b * (rnd(rng) - 0.5)) * size;   // a random step to a neighbour blends the patches
+    int lv = clamp(int(floor(log2(wide))), -13, -4); float size = exp2(float(lv)); float3 t = tangent(n), b = cross(n, t), q = p + (t * (rnd(rng) - 0.5) + b * (rnd(rng) - 0.5)) * (size * blend);   // a random step to a neighbour blends the patches
     int3 c = int3(floor(q / size)); uint a = mix_(uint(c.x) + mix_(uint(c.y) + mix_(uint(c.z) + mix_(look * 6u + facing(n) + uint(lv + 32) * 4096u)))), key = max(mix_(a ^ uint(c.x) * 73856093u ^ uint(c.y) * 19349663u ^ uint(c.z) * 83492791u), 1u); s = {};
     for (uint i = 0; i < 12; i++)
     {
@@ -36,10 +36,10 @@ bool card_at(uint look, float3 p, float3 n, float wide, bool ask, inout uint rng
     }
     return false;
 }
-Surf by_card(uint look, float3 p, float3 n, float wide, inout uint rng)
+Surf by_card(uint look, float3 p, float3 n, float wide, float blend, inout uint rng)       // seen straight on, the pixel blends its own patches: another blend would only blur them
 {
-    Surf s; if (card_at(look, p, n, wide, true, rng, s)) return s;
-    InterlockedAdd(tally[2], 1); if (card_at(look, p, n, wide * 8.0, true, rng, s)) return s;       // a coarser patch until its own is there
+    Surf s; if (card_at(look, p, n, wide, blend, true, rng, s)) return s;
+    InterlockedAdd(tally[2], 1); if (card_at(look, p, n, wide * 8.0, 1.0, true, rng, s)) return s;       // a coarser patch until its own is there
     InterlockedAdd(tally[1], 1); Finish f = looks[look]; s.n = n; s.col = lerp(f.lo.xyz, f.hi.xyz, 0.5); s.metal = f.a.x; s.rough = f.a.y; s.coat = 0.0; s.crough = f.b.x; return s;
 }
 [shader("compute")] [numthreads(64, 1, 1)]

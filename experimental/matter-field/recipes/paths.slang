@@ -180,7 +180,7 @@ float3 path(float3 o, float3 d, inout uint r, out float rays)
         if (dot(g, d) > 0.0) g = -g;
         float3 v = -d;
 #if LOOK == 2
-        Surf s = by_card(look_of[h.inst], p, g, wide, r);
+        Surf s = by_card(look_of[h.inst], p, g, wide, sharp && view.mode == 0 ? 0.0 : 1.0, r);
 #else
         Surf s = surface(f, p, g, r);
 #endif
