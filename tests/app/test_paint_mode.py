@@ -18,11 +18,12 @@ import pytest
 
 pytest.importorskip("PySide6")
 pytest.importorskip("slangpy")
+pytestmark = pytest.mark.timeout(900)  # a slow Windows machine without a graphics card compiled for over 500 s (2026-12-29)
 
 HERE = Path(__file__).resolve().parent
 
 
-def bench(script: str, timeout: float = 500) -> dict:
+def bench(script: str, timeout: float = 840) -> dict:
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "ORRUNFX_VIEWPORT": "software"}
     p = subprocess.run([sys.executable, str(HERE / script)], env=env, capture_output=True, text=True,
                        timeout=timeout)  # fmt: skip

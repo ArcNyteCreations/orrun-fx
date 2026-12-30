@@ -6,6 +6,7 @@ import pytest
 
 from orrunfx.core import hits as H
 from orrunfx.core import nodegraph as G
+from orrunfx.core import progress
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.scene.scene import AnimatedBox, Breakable, Keyframe, RigidBox, Scene
 
@@ -116,3 +117,30 @@ def test_bad_hits_on_a_node_are_told():
     assert H.parse("") == []
     T = H.find(H.play(sword_scene(), 12), 24.0)
     assert H.parse(H.to_text(T))[0].frame == pytest.approx(T[0].frame, abs=1e-3)
+
+
+def test_a_coupling_that_cannot_be_is_told_not_an_internal_error():
+    """The UI stress run of 2026-12-29 (seed 48309) wired a Liquid Solver into a Rigid Solver, then asked for sparks at hits."""
+    e = Engine()
+    e.create_object("rigid_box", "crate", position=[0, 0, 2.0], half_extents=[0.1, 0.1, 0.1])
+    e.create_object("liquid_body", "water", lo=[1.0, -0.1, 0.1], hi=[1.2, 0.1, 0.3], cell=0.05)
+    e.set_coupling("liquid", "rigid", "one_way")
+    with pytest.raises(CommandError, match="liquid -> rigid") as told:
+        e.effect_at_hits("sparks", seconds=0.2)
+    assert "internal error" not in str(told.value)
+
+
+def test_the_look_for_hits_says_how_far_it_is_and_can_be_stopped():
+    e = Engine()
+    e.create_object("rigid_box", "crate", position=[0, 0, 1.0], half_extents=[0.1, 0.1, 0.1])
+    before, seen = e.scene.to_dict(), []
+    with progress.reporting(lambda done, total, _m: seen.append((done, total, progress.where()))):
+        e.effect_at_hits("sparks", seconds=1.0)
+    for step in ((1, 2, "Playing the shot"), (2, 2, "Looking for hits")):
+        assert [d for d, n, at in seen if at == step and n == 24 and d] == list(range(1, 25)), step
+    e.undo()
+    for k in (1, 2):  # Cancel at frame 3 of either step: nothing is added
+        seen.clear()
+        with pytest.raises(progress.Stopped), progress.reporting(lambda done, *_: seen.append((progress.where()[0], done)), lambda k=k: (k, 3) in seen):
+            e.effect_at_hits("sparks", seconds=1.0)
+        assert max(seen) == (k, 3) and e.scene.to_dict() == before
