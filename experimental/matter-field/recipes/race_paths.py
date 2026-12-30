@@ -6,7 +6,7 @@ VIEWS={'room':((6.6,2.6,1.9),(.6,-.4,2.6),66),'pane':((2.7,-.75,1.75),(.35,.02,1
 def one(folder,who,look,quick):
     from corner import Corner; from recipes import Recipes; from bricks import Tuned,App; from paths import Paths; from orrunrender.slang import renderer as RR
     C=Corner(folder+'/corner_glass.json'); t=time.perf_counter()
-    if who==0: side=Recipes(RR.make_device('vulkan'),C.progs); side.all(); side.place(C.which,C.mats)
+    if who==0: side=Recipes(RR.make_device('vulkan'),C.progs,smin=.00625,smax=.05,most=4,caps=(1<<24,1<<21)); side.all(); side.place(C.which,C.mats)
     else:
         b={}; [b.update(pickle.load(open(f,'rb'))) for f in glob.glob(folder+'/parts/part*.pkl')+glob.glob(folder+'/parts/gl_*.pkl')]; st=[b[x] for x in C.names]; side=Tuned(RR.make_device('vulkan'),st,C.which,C.mats) if who==1 else App(None,st,C.which,C.mats)
     say(NAMES[who],'full recipe' if look else 'fixed numbers','| card',side.dev.info.adapter_name,'| shapes ready after',round(time.perf_counter()-t,1),'s')
