@@ -89,17 +89,21 @@ float3 pick(Mat m, float3 v, inout uint r)
     if (u >= 0.35 * m.coat) return normalize(t * (sqrt(x) * cos(y)) + s * (sqrt(x) * sin(y)) + m.n * sqrt(1.0 - x));
     float3 w = float3(dot(v, t), dot(v, s), max(dot(v, m.n), 0.02)), k = normalize(float3(m.a * w.xy, w.z)); float z = (1.0 - x) * (1.0 + k.z) - k.z, q = sqrt(saturate(1.0 - z * z)); float3 h = float3(q * cos(y), q * sin(y), z) + k; h = normalize(float3(m.a * h.xy, h.z)); return reflect(-v, t * h.x + s * h.y + m.n * h.z);
 }
+float finish_tilt(float3 p) { return 0.010 * noise(float3(p.x * 30.0, p.y * 700.0, p.z * 700.0)) + 0.008 * noise(float3(p.x * 30.0 + 7.0, p.y * 260.0, p.z * 260.0)); }
+float finish_rough(float dent) { return lerp(view.rough * view.rough, 0.5, 0.6 * dent); }
+#ifdef CARDS
+#include "wood_cards.slang"
+#endif
 Mat board_mat(float3 p, float3 n)
 {
-    Wood w = wood(p); Mat m; float3 g = n; m.a = view.rough * view.rough; m.coat = 1.0; m.beta = view.beta; m.dif = w.col; m.glow = w.glow; m.fib = from_board(w.fib);
-    float2 k = float2(noise(float3(p.x * 30.0, p.y * 700.0, p.z * 700.0)), noise(float3(p.x * 30.0 + 7.0, p.y * 260.0, p.z * 260.0))); g = normalize(g + float3(0.0, 0.010 * k.x + 0.008 * k.y, 0.0)); m.a = lerp(m.a, 0.5, 0.6 * w.dent);
+    Wood w = wood(p); Mat m; float3 g = normalize(n + float3(0.0, finish_tilt(p), 0.0)); m.a = finish_rough(w.dent); m.coat = 1.0; m.beta = view.beta; m.dif = w.col; m.glow = w.glow; m.fib = from_board(w.fib);
     if (view.look == 1) { float s = asin(clamp(w.fib.x * -0.10 + w.fib.z * 0.995, -1.0, 1.0)); m.dif = w.col + w.glow * (gauss(view.beta, 2.0 * s) * 2.0); m.glow = 0.0; }   // a photo of the same wood: the bands are painted on
     if (view.raw > 0.0) { float3 pale = lerp(w.col * 1.6, float3(0.40, 0.29, 0.18), 0.55); m.dif = lerp(m.dif, pale, 0.72 * view.raw); m.glow *= 1.0 - 0.80 * view.raw; m.beta *= 1.0 + view.raw; m.a = lerp(m.a, 0.55, view.raw); m.coat = 1.0 - 0.6 * view.raw; }
     m.n = from_board(g); return m;
 }
 float3 path(float3 o, float3 d, inout uint r)
 {
-    float3 w = 1.0, sum = 0.0; float last = -1.0;
+    float3 w = 1.0, sum = 0.0; float last = -1.0, wide = 0.0;
     for (int k = 0; k < 5; k++)
     {
         float tt = 1.0e6, tb, tw; float3 pb, nb; int what = 0; if (d.z < 0.0) { tt = -o.z / d.z; what = 1; } if (hit_board(o, d, tt, tb, pb, nb)) { tt = tb; what = 2; }
@@ -110,7 +114,13 @@ float3 path(float3 o, float3 d, inout uint r)
         }
         if (what == 0) { sum += w * room(d); break; }
         float3 p = o + d * tt, v = -d, g; Mat m;
-        if (what == 2) { g = from_board(nb); m = board_mat(pb, nb); }
+        if (what == 2) { g = from_board(nb);
+#ifdef CARDS
+            wide += tt * (k == 0 ? 2.0 * length(view.right.xyz) / float(view.w) : 0.3); m = by_card(pb, nb, wide, k == 0 ? 0.0 : 1.0, r);
+#else
+            m = board_mat(pb, nb);
+#endif
+        }
         else { g = float3(0, 0, 1); float a = fbm(float3(p.xy * 60.0, 1.0), 5), b = fbm(float3(p.xy * 9.0, 5.0), 4); m.dif = float3(0.050, 0.053, 0.058) * (1.0 + 0.7 * a + 0.6 * b); m.glow = 0.0; m.fib = float3(1, 0, 0); m.beta = 1.0; m.a = 0.22 + 0.10 * a; m.coat = 0.6; m.n = normalize(float3(0.03 * a, 0.03 * b, 1.0)); }
         float3 q = view.win.xyz + view.wu.xyz * (s.x = rnd(r)) + view.wv.xyz * (s.y = rnd(r)), l = q - p, c = cross(view.wu.xyz, view.wv.xyz); float d2 = dot(l, l), A = length(c); l /= sqrt(d2); float cl = abs(dot(c / A, l)), pdf;
         if (dot(g, l) > 0.0)
