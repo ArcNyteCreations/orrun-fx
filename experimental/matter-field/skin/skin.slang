@@ -63,14 +63,18 @@ float3 round_(float3 p, float3 g, float3 n, inout uint s)      // the light on a
 }
 float3 under(Hit h, float3 g, float3 n, inout uint s)      // into the skin, about, and out somewhere else
 {
-    float3 A = clamp(read(colour, view.tex, h.uv, true).rgb, 0.002, 0.97), al = 1 - exp(-5.09406 * A + 2.61188 * A * A - 4.31805 * A * A * A), q = A - 0.8, st = 1.0 / (view.reach.xyz * max(1.9 - A + 3.5 * q * q, 0.1)), ss = st * al;
+    Hit lid; float3 deep = trace(h.p - g * EPS, -g, EYE, 0.010, lid) ? lerp(float3(3.0e-4), view.reach.xyz, smoothstep(0.004, 0.010, lid.t)) : view.reach.xyz;      // eyelids are thin: light doesn't get far in them
+    float3 A = clamp(read(colour, view.tex, h.uv, true).rgb, 0.002, 0.97), al = 1 - exp(-5.09406 * A + 2.61188 * A * A - 4.31805 * A * A * A), q = A - 0.8, st = 1.0 / (deep * max(1.9 - A + 3.5 * q * q, 0.1)), ss = st * al;
     float3 p = h.p - g * EPS, d = -cosine(n, s), b = 1; if (dot(d, g) >= 0) d = d - 2 * dot(d, g) * g;
     for (int k = 0; k < 200; k++)
     {
-        float3 w = b * al; w /= w.x + w.y + w.z; float u = rnd(s); int c = u < w.x ? 0 : u < w.x + w.y ? 1 : 2; float t = -log(1 - rnd(s)) / st[c]; Hit e; bool out_ = trace(p, d, SKIN, t, e);
+        float3 w = b * al; w /= w.x + w.y + w.z; float u = rnd(s); int c = u < w.x ? 0 : u < w.x + w.y ? 1 : 2; float t = -log(1 - rnd(s)) / st[c]; Hit e; bool out_ = trace(p, d, SKIN | EYE, t, e);
         if (out_)
         {
-            float3 T = exp(-st * e.t); b *= T / max(dot(w, T), 1e-20); float3 g2 = dot(e.g, d) < 0 ? -e.g : e.g, n2 = dot(e.n, g2) < 0 ? -e.n : e.n; return b * round_(e.p + g2 * EPS, g2, bumped(e, n2), s);
+            float3 T = exp(-st * e.t); b *= T / max(dot(w, T), 1e-20); float3 g2 = dot(e.g, d) < 0 ? -e.g : e.g, n2 = dot(e.n, g2) < 0 ? -e.n : e.n; if (e.kind == EYE) { b *= matt(e); p = e.p - g2 * EPS; d = -cosine(g2, s); continue; }      // where the eye itself lies against the flesh, it hands the light back
+            float3 x = e.p + g2 * EPS; Hit y;
+            if (trace(x, g2, EYE, 0.002, y)) { b *= matt(y); p = e.p - g2 * EPS; d = -cosine(g2, s); continue; }      // the back of an eyelid lies on the eye, which hands the light back
+            return b * round_(e.p + g2 * EPS, g2, bumped(e, n2), s);
         }
         float3 T = exp(-st * t); b *= ss * T / max(dot(w, st * T), 1e-20); p += d * t; d = sphere(s);
         float m = max(b.x, max(b.y, b.z)); if (k > 6 && m < 0.5) { if (rnd(s) > m * 2) return 0; b /= m * 2; }
