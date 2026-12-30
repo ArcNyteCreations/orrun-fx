@@ -42,6 +42,6 @@ def test_the_tests_after_a_reset_get_a_new_device(pytester, monkeypatch, vulkan)
             assert vulkan is seen[1] and runner[0] is vulkan
             works(vulkan)
     """)
-    result = pytester.runpytest_subprocess("-p", "no:cacheprovider", "--reruns", "1")
+    result = pytester.runpytest_subprocess("-p", "no:cacheprovider", "-p", "no:randomly", "--reruns", "1")  # (in the order written)
     result.assert_outcomes(passed=2)
     result.stdout.fnmatch_lines(["*1 rerun*"])
