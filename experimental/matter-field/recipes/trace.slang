@@ -48,6 +48,56 @@ float4 eval(uint o, uint end, float3 p)
     return st[0];
 }
 static const float NEAR = 4.0e-6;
+#ifdef BEND
+#include "warp.slang"
+StructuredBuffer<Warp> warps;        // per instance
+// A bent cell: the ray is followed through the shape's own unbent space, where the cell's words hold.
+bool bent(Warp w, uint c, float3 o, float3 d, float tmin, float tmax, float ta, float tb, out float t, out float3 nrm)
+{
+    float3 lo = float3(boxes[6 * c], boxes[6 * c + 1], boxes[6 * c + 2]), hi = float3(boxes[6 * c + 3], boxes[6 * c + 4], boxes[6 * c + 5]); float3x3 J; float most; nrm = 0;
+    float tn = ta, tf = tb; t = 0.5 * (ta + tb); float at[2] = { t, t };
+    for (int r = 0; r < 4; r++)          // where the curved path enters and leaves the cell: straight from the last guess, again and again
+        for (int k = 0; k < 2; k++)
+        {
+            float3 q = unwarp(w, o + d * at[k], J, most), g = mul(J, d); g = select(abs(g) < 1.0e-12, float3(1.0e-12), g); float3 a = (lo - q) / g, b = (hi - q) / g;
+            float n = max(max(min(a.x, b.x), min(a.y, b.y)), min(a.z, b.z)), f = min(min(max(a.x, b.x), max(a.y, b.y)), max(a.z, b.z));
+            if (r == 0) { if (n > f + 1.0e-3) return false; if (k == 0) at[1] = at[0] + f; at[0] += n; break; }
+            at[k] += k == 0 ? n : f;
+        }
+    tn = max(at[0], tmin); tf = min(at[1], tmax); t = tn;
+    if (tn >= tf) return false;
+    uint2 h = head[c]; uint k = h.x, e = h.x + (h.y & 0xFFFFFFF), cls = h.y >> 28; float slow = cls == 4 ? 0.7071 : cls == 5 ? 0.5 : 1.0;
+    float3 q = unwarp(w, o + d * t, J, most); float4 v = eval(k, e, q); v.xyz = mul(v.xyz, J);
+    if (v.w < NEAR) { if (tn <= tmin && v.w < 0.0) return false; nrm = v.xyz; return dot(v.xyz, d) < 0.0 || v.w < 0.0; }
+    for (int i = 0; i < 96; i++)
+    {
+        float s = dot(v.xyz, d), step = v.w * slow / (1.05 * most);
+        if (cls <= 1 ? s < -1.0e-4 : s < -0.02 && v.w < 0.003)
+        {
+            float t2 = t; float4 v2 = v;
+            for (int j = 0; j < 4; j++)
+            {
+                float s2 = dot(v2.xyz, d); if (s2 >= (cls <= 1 ? -5.0e-5 : -0.01)) break; t2 -= v2.w / s2; if ((cls > 1 && abs(t2 - t) > 0.004) || t2 < t || t2 > tf + 0.01) break;
+                q = unwarp(w, o + d * t2, J, most); v2 = eval(k, e, q); v2.xyz = mul(v2.xyz, J);
+                if (abs(v2.w) < NEAR) { if (t2 > tf) return false; t = t2; nrm = v2.xyz; return true; }
+            }
+        }
+        t += max(step, 1.0e-6); if (t > tf) return false;
+        q = unwarp(w, o + d * t, J, most); v = eval(k, e, q); v.xyz = mul(v.xyz, J);
+        if (v.w < NEAR) { nrm = v.xyz; return true; }
+    }
+    float x = tf; q = unwarp(w, o + d * x, J, most); float4 z = eval(k, e, q);          // a shallow ray ran out of steps: if it ends up inside, it crossed on the way
+    if (z.w >= 0.0) return false;
+    for (int i = 0; i < 24; i++) { float m = 0.5 * (t + x); q = unwarp(w, o + d * m, J, most); z = eval(k, e, q); if (z.w > 0.0) t = m; else { x = m; if (z.w > -NEAR) break; } }
+    t = x; q = unwarp(w, o + d * t, J, most); v = eval(k, e, q); nrm = mul(v.xyz, J); return true;
+}
+StructuredBuffer<float> bboxes; StructuredBuffer<uint> bfirst;
+bool ends(uint c, float3 o, float3 d, float tmin, float tmax, out float a, out float b)
+{
+    float3 lo = float3(bboxes[6 * c], bboxes[6 * c + 1], bboxes[6 * c + 2]), hi = float3(bboxes[6 * c + 3], bboxes[6 * c + 4], bboxes[6 * c + 5]), i = 1.0 / select(abs(d) < 1.0e-12, float3(1.0e-12), d), x = (lo - o) * i, y = (hi - o) * i;
+    a = max(tmin, max(max(min(x.x, y.x), min(x.y, y.y)), min(x.z, y.z))); b = min(tmax, min(min(max(x.x, y.x), max(x.y, y.y)), max(x.z, y.z))); return a < b;
+}
+#endif
 bool test(uint c, float3 o, float3 d, float tmin, float tmax, out float t, out float3 nrm)
 {
     float3 lo = float3(boxes[6 * c], boxes[6 * c + 1], boxes[6 * c + 2]), hi = float3(boxes[6 * c + 3], boxes[6 * c + 4], boxes[6 * c + 5]);
@@ -110,7 +160,10 @@ bool test(uint c, float3 o, float3 d, float tmin, float tmax, out float t, out f
         v = eval(k, e, o + d * t);
         if (v.w < NEAR) { nrm = v.xyz; return true; }
     }
-    return false;
+    float x = tf; float4 z = eval(k, e, o + d * x);          // a shallow ray ran out of steps: if it ends up inside, it crossed on the way
+    if (z.w >= 0.0) return false;
+    for (int i = 0; i < 24; i++) { float m = 0.5 * (t + x); z = eval(k, e, o + d * m); if (z.w > 0.0) t = m; else { x = m; if (z.w > -NEAR) break; } }
+    t = x; v = eval(k, e, o + d * t); nrm = v.xyz; return true;
 }
 [shader("compute")] [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID)
@@ -125,7 +178,12 @@ void main(uint3 id : SV_DispatchThreadID)
         if (q.CandidateType() == CANDIDATE_PROCEDURAL_PRIMITIVE)
         {
             float t; float3 n; tests += 1.0;
+#ifdef BEND
+            uint I = q.CandidateInstanceID(), pr = q.CandidatePrimitiveIndex(); float ta, tb;
+            if (ends(bfirst[I] + pr, q.CandidateObjectRayOrigin(), q.CandidateObjectRayDirection(), ray.TMin, q.CommittedRayT(), ta, tb) && bent(warps[I], cell0[I] + pr, q.CandidateObjectRayOrigin(), q.CandidateObjectRayDirection(), ray.TMin, q.CommittedRayT(), ta, tb, t, n))
+#else
             if (test(cell0[q.CandidateInstanceID()] + q.CandidatePrimitiveIndex(), q.CandidateObjectRayOrigin(), q.CandidateObjectRayDirection(), ray.TMin, q.CommittedRayT(), t, n))
+#endif
             {
                 q.CommitProceduralPrimitiveHit(t); best = t; nn = n; bw = q.CandidateObjectToWorld3x4();
                 if (par.shadow != 0) q.Abort();
