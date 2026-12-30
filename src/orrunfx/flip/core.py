@@ -42,10 +42,10 @@ ACC = 10
 LIQUID, SPRAY, DEAD = 0, 1, 2
 C_ACTIVE, C_OVERFLOW, C_PREV, C_ITERS, C_SPEED = 0, 1, 2, 3, 4
 C_LIQ, C_RESET, C_CG, C_CGT, C_ONE, C_UNCONV, C_SPRAY, C_DEAD, C_VITERS = 7, 12, 16, 20, 24, 28, 29, 30, 31
-C_GRID, C_EIGHTH = 8, 32
+C_GRID, C_EIGHTH, C_BROKEN = 8, 32, 36
 MG_LAST, MG_NODE, MG_LINK = 5, 12, 18  # flip.slang: the coarsest grid of the pressure solve, floats and ints a node
 MG_ROUNDS = 40  # rounds a multigrid solve records (deep water takes under 20)
-N_COUNTS = 36
+N_COUNTS = 40
 MAX_RECORDINGS = 16  # by substeps a call: a splash runs through many, and recording one takes longer than running it
 SUBMIT = 4  # most substeps in one submit
 RHO_AIR = 1.2  # kg/m^3: spray drag
@@ -150,7 +150,7 @@ class FlipCore:
         self._pool = SimpleNamespace(cap=0, box=0, hcap=0)
         self.ckpt = {name: np.zeros((self.n, w), np.float32) for name, w in STATE}
         self.substeps_run = self.calls = self.grows = self.last_substeps = 0
-        self.last_vis_iters = self.last_iters = self.unconverged = self.spray = self.dead = 0
+        self.last_vis_iters = self.last_iters = self.unconverged = self.spray = self.dead = self.broken = 0
         self.liquid_cells = 0
         self._last_dt = 0.0
         self.max_speed = 0.0
@@ -459,6 +459,8 @@ class FlipCore:
         speed = self.max_speed + g * dt + max(self.box_speed, self._mesh_speed if self.n_tris else 0.0,
                                               self.ocean.speed if self.ocean is not None else 0.0,
                                               self.taps.speed if self.taps is not None else 0.0)
+        if not math.isfinite(speed):  # something broke down, and the frame's end says so: get there
+            speed = 0.0
         k = max(1, math.ceil(max(dt * speed / (self.cfl * self.dx), dt / self.tension_dt()) - 1e-9))
         k = max(k, math.ceil(dt * self.least_rate - 1e-9))
         return min(k, max(1, math.ceil(dt * self.most_rate - 1e-9))) if self.most_rate > 0 else k
@@ -691,6 +693,7 @@ class FlipCore:
         self.last_vis_iters = int(c[C_VITERS])
         self.spray = int(c[C_SPRAY])
         self.dead += int(c[C_DEAD])
+        self.broken += int(c[C_BROKEN])
         self.liquid_cells = int(c[C_LIQ])
         self.substeps_run += k
         self.last_substeps = k

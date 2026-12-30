@@ -256,3 +256,43 @@ def test_a_thrown_blob_flies_as_water_and_spray_lands_back(vulkan):
     fl = c.read("flag")
     assert seen > 0, "the landing threw no spray"
     assert (fl == 1).mean() < 0.02 and not (fl == 2).any(), np.bincount(fl, minlength=3)
+
+
+@pytest.mark.parametrize("much", [2e4, 1e30, np.inf])
+def test_water_that_broke_down_ends_the_step_with_a_reason(vulkan, much):
+    """A wreck thrown through a tank gave the water an infinite speed, and the step ended with an OverflowError
+    (ui-stress seed 49221 on Windows, 2026-12-30)."""
+    from orrunfx.core.commands import CommandError, Engine
+
+    e = Engine()
+    e.new_scene()
+    e.create_object("liquid_body", "water", lo=[0.2, 0.2, 0.0], hi=[0.5, 0.5, 0.3], cell=0.05)
+    e.build()
+    c = e.sim.solvers["liquid"].c
+    v = c.read("v")
+    v[len(v) // 2] = (much, 0.0, 0.0)
+    c.write("v", v)
+    c.max_speed = float(much)
+    with pytest.raises(CommandError, match="liquid simulation became unstable"):
+        e.step(2)
+    e.step(1)  # and it plays again from the start
+    e._invalidate()
+
+
+def test_new_water_does_not_hide_water_that_broke_down(vulkan):
+    """A tap fills the places of water that is gone, so where the particles are doesn't tell."""
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.new_scene()
+    e.create_object("liquid_body", "water", lo=[0.2, 0.2, 0.0], hi=[0.5, 0.5, 0.3], cell=0.05)
+    e.build()
+    s = e.sim.solvers["liquid"]
+    x, v = s.c.read("x"), s.c.read("v")
+    v[3] = (1e30, 0.0, 0.0)
+    s.c.write("v", v)
+    s.c.run(1 / 240)
+    s.c.write("x", x)
+    assert s.nonfinite() > 0
+    assert s.nonfinite() == 0  # said once: the next frame starts anew
+    e._invalidate()

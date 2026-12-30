@@ -1211,7 +1211,8 @@ class LiquidSolver:
 
     def nonfinite(self) -> int:
         x = self.c.read("x")
-        return int((~np.isfinite(x)).any(1).sum())
+        broken, self.c.broken = self.c.broken, 0  # (new water may be in their places by now)
+        return max(broken, int((~np.isfinite(x)).any(1).sum()))
 
     def close(self) -> None:
         if self.core is not None:
