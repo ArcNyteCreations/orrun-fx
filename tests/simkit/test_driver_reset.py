@@ -9,7 +9,8 @@ import pytest
 pytest_plugins = ["pytester"]
 
 
-def test_the_tests_after_a_reset_get_a_new_device(pytester, monkeypatch, vulkan):
+@pytest.mark.parametrize("says", ["submit failed: -4 (VK_ERROR_DEVICE_LOST)", "vkWaitForFences failed: VkResult -4 (device lost)"])
+def test_the_tests_after_a_reset_get_a_new_device(pytester, monkeypatch, vulkan, says):
     pytest.importorskip("pytest_rerunfailures")
     tests = Path(__file__).parents[1]
     for name in [n for n in os.environ if n.startswith("ORRUNFX_") and n != "ORRUNFX_LAVAPIPE_ICD"]:
@@ -35,13 +36,13 @@ def test_the_tests_after_a_reset_get_a_new_device(pytester, monkeypatch, vulkan)
             seen.append(vulkan)
             works(vulkan)
             if len(seen) == 1:
-                raise RuntimeError("submit failed: -4 (VK_ERROR_DEVICE_LOST)")
+                raise RuntimeError("SAYS")
             assert vulkan is not seen[0]
 
         def test_later(vulkan, runner):
             assert vulkan is seen[1] and runner[0] is vulkan
             works(vulkan)
-    """)
+    """.replace("SAYS", says))
     result = pytester.runpytest_subprocess("-p", "no:cacheprovider", "-p", "no:randomly", "--reruns", "1")  # (in the order written)
     result.assert_outcomes(passed=2)
     result.stdout.fnmatch_lines(["*1 rerun*"])
