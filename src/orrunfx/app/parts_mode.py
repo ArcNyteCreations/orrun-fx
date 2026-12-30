@@ -504,7 +504,12 @@ class PartsMode(DrawMode):
     def eventFilter(self, obj, e) -> bool:
         if self.active and obj is self.view and e.type() == QEvent.Type.MouseButtonPress:
             self._shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
-        return super().eventFilter(obj, e)
+        try:
+            return super().eventFilter(obj, e)
+        except AssemblyError as err:  # a hull with no clear outside where the mouse is; an error left to Qt here goes round every other filter
+            self.drag = None
+            self.win.notice(f"Can't work there: {err}", 3000)
+            return True
 
     def press(self, pos: QPointF) -> bool:
         self.view.setFocus()

@@ -7,8 +7,8 @@ import pytest
 from orrunfx.core import checkpoint
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.core.simulation import Simulation
-from orrunfx.scene.scene import MetalSheet, RigidBox, Scene
-from orrunfx.solvers.metal_shell import check_sheet, fineness, sheet_mesh, welded_edges
+from orrunfx.scene.scene import Breakable, MetalSheet, RigidBox, Scene
+from orrunfx.solvers.metal_shell import MOST_PIECES, check_sheet, fineness, sheet_mesh, welded_edges
 
 
 def test_welded_edges_and_mesh():
@@ -169,3 +169,30 @@ def test_a_large_sheet_that_can_tear_is_as_fine_as_there_is_room_for():
     assert 0.0125 <= fineness(m) < 0.0135
     with pytest.raises(ValueError, match="vertices"):
         check_sheet(MetalSheet("wall", size=(2.5, 2.5), resolution=0.05, tear=1.0, tear_size=0.01))
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_a_sheet_across_a_wall_meets_48_of_its_pieces():
+    """Software Vulkan read one row past the last piece, which 48 pieces put on the next page of memory: the app went down
+    (ui-stress, seed 48516)."""
+    s = Scene()
+    s.breakables.append(Breakable(name="wall", position=(0.6, 0.3, 0.5), half_extents=(0.5, 0.1, 0.5), material="concrete", pieces=40, shards=400.0, breaks=1))
+    s.metal_sheets.append(MetalSheet(name="plate", position=(0.6, 0.3, 0.6), size=(1.0, 1.0), resolution=0.1))
+    sim = Simulation(s)
+    metal, met = sim.solvers["metal"], []
+    step = metal.core.step
+
+    class Enough(Exception):  # the rest of the frame takes a minute
+        pass
+
+    def seen(*a, **k):
+        step(*a, **k)
+        met.append(metal.core.n_ride)
+        if met.count(MOST_PIECES) == 3:
+            raise Enough
+
+    metal.core.step = seen
+    with pytest.raises(Enough):
+        sim.step()
+    assert MOST_PIECES * 128 * 4 % 4096 == 0, "a whole number of pages, or this looks at nothing"
+    assert np.isfinite(metal.core.positions()).all()

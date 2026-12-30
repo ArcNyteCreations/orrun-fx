@@ -197,6 +197,24 @@ def test_nothing_to_build_on_is_said(app):
     win.close()
 
 
+def test_a_press_where_the_hull_has_no_clear_outside_is_told(w, monkeypatch):
+    """The error went out of the event filter into Qt, through every other filter, and the app crashed (ui-stress, seed 48601)."""
+    from orrunfx.app import parts_mode
+    from orrunfx.assembly.spec import AssemblyError
+
+    def nowhere(*_a, **_k):
+        raise AssemblyError("the base shape has no clear outside there")
+
+    said = []
+    monkeypatch.setattr(w, "notice", lambda text, *_a, **_k: said.append(text))
+    monkeypatch.setattr(parts_mode.E, "frame", nowhere)
+    for k in (Qt.Key.Key_P, Qt.Key.Key_R):
+        key(w, k)
+        click(w, on(0.0, 0))
+        assert w.parts_mode.drag is None
+    assert said and all("no clear outside" in t for t in said)
+
+
 def test_a_new_panel_gets_every_setting_shown_and_undo_and_redo_keep_the_mode_on_it(w):
     m = w.parts_mode
     m.choose("panel")
