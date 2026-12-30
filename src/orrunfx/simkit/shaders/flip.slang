@@ -3082,7 +3082,8 @@ void ft_spare(uint3 t: SV_DispatchThreadID)
         if (any(c < 0) || any(c >= n)) continue;
         uint b = o.cells[int(r[20]) + c.x + n.x * (c.y + n.y * c.z)];
         if (b == 0u) continue;
-        ((Atomic<uint>*)(o.held + b - 1u)).add(1u);
+        int bucket = int(b) - 1;  // (first: a pointer moved back by a constant loses NVIDIA cards, driver 617)
+        ((Atomic<uint>*)(o.held + bucket)).add(1u);
         ((Atomic<uint>*)(o.held + o.n_held + 2 * j)).add(1u);
     }
 }

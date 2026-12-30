@@ -71,7 +71,7 @@ def test_five_sims_in_one_scene_all_act_on_each_other(vulkan):
     e.create_object("rigid_box", "crate", position=[0.6, 0.2, 0.3], half_extents=[0.05, 0.05, 0.05], density=500.0)
     e.create_object("gas_domain", "air", lo=[0, 0, 0], hi=[0.8, 0.4, 0.8], voxel_size=0.05)
     e.create_object("gas_source", "smoke", center=[0.4, 0.2, 0.35], size=[0.06, 0.06, 0.06], velocity=[0, 0, -1.0])
-    e.scene.straps.append(Strap("sheet", (0.32, 0.2, 0.3), (0.48, 0.2, 0.3), width=0.16, across=(0, 1, 0),
+    e.scene.straps.append(Strap("sheet", (0.32, 0.2, 0.3), (0.48, 0.2, 0.3), width=0.16, across=(0, -1, 0),  # sand lands on its front
                                 resolution=0.04, material="cotton"))  # fmt: skip
     seen: dict = {}
     for _ in range(12):

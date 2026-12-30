@@ -20,6 +20,7 @@
 - Metal sheets tear only with Tear above 0, and they don't hit each other or themselves.
 - Debris chunks meet only the ground. Shards meet the pieces and each other too.
 - Cloth meets the pieces that were there at the start, not parts that break off later.
+- Sand, snow and mud don't rest on a loose sheet of cloth yet: from one side they fall through it, from the other they bounce off.
 - Small, very fast bodies can pass through thin parts.
 - Outfits hold one of each garment. Open jackets, cuffs, pockets and pleats aren't there yet.
 - Glass Samples (a render setting, off by default) doesn't reach glass that is built as a node look, such as the village windows.

@@ -121,7 +121,8 @@ def new_device_after_a_reset():
 def pytest_runtest_makereport(item, call):
     # 2026-12-29: one reset of the 4090's driver failed every later test of the two processes it hit, 79 in all
     yield
-    if call.excinfo is not None and "DEVICE_LOST" in str(call.excinfo.value):
+    # (SlangPy's calls say VK_ERROR_DEVICE_LOST, vkreplay's say "device lost")
+    if call.excinfo is not None and "device lost" in str(call.excinfo.value).lower().replace("_", " "):
         new_device_after_a_reset()
 
 
