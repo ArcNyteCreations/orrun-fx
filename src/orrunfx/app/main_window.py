@@ -4732,6 +4732,15 @@ class MainWindow(QMainWindow):
         self.notice(f"Simulation crashed at frame {frame}; log: {log}", 12000)
         self._log("error", f"simulation crashed at frame {frame} (resumed from {resumed})", {"log": log})
 
+    _made: str | None = None  # a node just made, to be picked once the answers that came with it are read, or no command waits
+
+    def _pick_made(self) -> None:
+        """Pick the newest node made, unless that was done."""
+        made, self._made = self._made, None
+        if made in self.node_view.items_by_id:
+            self.node_view.select_node(made)
+            self._on_graph_node(made)
+
     # commands with no row on the progress card: they show their own progress, or are a frame of play
     OWN_PROGRESS = ("step", "reset", "bake", "terrain_start", "fit_outfit", "flesh_setup", "flesh_test")
 
@@ -6911,6 +6920,8 @@ class MainWindow(QMainWindow):
             fill()
 
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
+        if self._made and name not in ("create_node", "create_wired_node", "build", "step"):
+            self._pick_made()  # before what this answer picks
         if origin == "UI":
             self._command_over(name, "done")
         self.pending = max(0, self.pending - 1)
@@ -7129,9 +7140,8 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self, lambda net=result["net"]: (self.node_view.select_node(net), self._on_graph_node(net)) if net in self.node_view.items_by_id else None)
         if name in ("create_node", "create_wired_node") and origin == "UI" and isinstance(result, dict):  # a new node is the picked one
             made = (result.get("node") or {}).get("id") if name == "create_wired_node" else result.get("id")
-            if made in self.node_view.items_by_id:
-                self.node_view.select_node(made)
-                self._on_graph_node(made)
+            self._made = made  # picked in a moment: of many nodes made at once only the last gets its settings built
+            QTimer.singleShot(0, self, self._pick_made)
             if waits := result.get("waits"):
                 self.notice(f"{self.ops.label(made)} needs something wired into {socket_label(self.node_view.items_by_id[made].node, waits) if made in self.node_view.items_by_id else waits.replace('_', ' ').title()} first. Then press R on it to show its result", 9000)
         if name == "vehicle_add" and isinstance(result, dict):
@@ -7696,6 +7706,8 @@ class MainWindow(QMainWindow):
         """The last command waited for is done: a refresh put off while there were more is due."""
         if not self.pending and self._refresh_soon.isActive():
             self._refresh_now()
+        if not self.pending and self._made:
+            self._pick_made()
 
     def _refresh_now(self) -> None:
         self._refresh_soon.stop()

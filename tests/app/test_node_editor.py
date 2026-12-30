@@ -246,6 +246,25 @@ def shown(window, cls):
     return [w for w in window.params.findChildren(cls) if w.isVisibleTo(window.params)]
 
 
+def test_many_nodes_made_at_once_are_picked_once(app, window, monkeypatch):
+    """Each answer built the settings of its node again: 30 nodes at once stopped the window for 1 to 2 s (ui-freezes, 2026-12-29)."""
+    import time
+
+    wait(app, lambda: not window.busy)
+    picked, pick = [], window._on_graph_node
+    monkeypatch.setattr(window, "_on_graph_node", lambda k: (picked.append(k), pick(k)))
+    names = [f"ball{i}" for i in range(8)]
+    for k in names:
+        window._graph_edit("create_node", type="field_sphere", name=k)
+    end = time.monotonic() + 60
+    while names[-1] not in window.engine.scene.graph["nodes"] and time.monotonic() < end:
+        time.sleep(0.01)  # the window is busy with something else meanwhile, so the answers wait for it
+    time.sleep(0.2)
+    wait(app, lambda: not window.busy)
+    assert window.selected_node == names[-1] and window.node_view.selected_nodes() == [names[-1]]
+    assert len(picked) <= 2 and picked[-1] == names[-1]
+
+
 def test_window_builds_a_row_of_boxes_with_nodes(app, window):
     window.add_node("array", [130, 200])
     wait(app, lambda: not window.busy and "array1" in window.node_view.items_by_id)
