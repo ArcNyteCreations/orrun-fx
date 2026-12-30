@@ -87,6 +87,22 @@ def decor_rehome(g, net: str, to: str | None, shift: tuple[float, float] = (0.0,
     _redo_decor(g, move)
 
 
+def known(data: dict, net: str | None) -> None:
+    """Refuse a subnet that is not there (the artist looked at it when they asked, and it was deleted since)."""
+    if net is not None and net not in nets(data):
+        from .nodegraph import GraphError
+
+        raise GraphError(f"no subnet {net!r}")
+
+
+def found(data: dict) -> dict:
+    """``data`` with the nodes of subnets that are not there at the top level: a scene saved after a paste into a
+    deleted subnet (builds up to 2026-12-30) opens. Nodes that move are new dicts, the others are shared."""
+    have, nodes = nets(data), data["nodes"]
+    lost = {k: {x: v for x, v in n.items() if x != KEY} for k, n in nodes.items() if n.get(KEY) is not None and n[KEY] not in have}
+    return {**data, "nodes": {**nodes, **lost}} if lost else data
+
+
 def tidy(g) -> None:
     """Boxes and notes in a subnet that is gone go with it; an empty ``nets`` is dropped so a scene without
     subnets saves exactly as before."""

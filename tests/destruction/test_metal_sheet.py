@@ -196,3 +196,26 @@ def test_a_sheet_across_a_wall_meets_48_of_its_pieces():
         sim.step()
     assert MOST_PIECES * 128 * 4 % 4096 == 0, "a whole number of pages, or this looks at nothing"
     assert np.isfinite(metal.core.positions()).all()
+
+
+def test_a_round_solid_whose_corners_nearly_meet_still_gets_its_grid(monkeypatch):
+    """Qhull gave up on corners 5e-7 apart and the step failed (ui-stress seed 49221, 2026-12-30)."""
+    import scipy.spatial as S
+
+    from orrunfx.coupling.interfaces import hull_planes
+    from orrunfx.solvers.metal_shell import _hull_grid
+
+    turn = np.linspace(0.0, 2.0 * np.pi, 16, endpoint=False)
+    planes = np.asarray(hull_planes([(0.1 * np.cos(a), 0.1 * np.sin(a), z) for a in turn for z in (-0.05, 0.05)]), np.float32)
+    want, hull, asked = _hull_grid(planes), S.ConvexHull, []
+
+    def fails_first(pts, qhull_options=None):
+        asked.append(qhull_options)
+        if qhull_options is None:
+            raise S.QhullError("QH6297 Qhull precision error")
+        return hull(pts, qhull_options=qhull_options)
+
+    monkeypatch.setattr(S, "ConvexHull", fails_first)
+    got = _hull_grid(planes)
+    assert asked == [None, "QJ"]
+    assert got.keys() == want.keys() if isinstance(want, dict) else np.allclose(got, want, atol=1e-5)

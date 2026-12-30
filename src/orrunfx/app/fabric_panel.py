@@ -15,10 +15,11 @@ STIFF_TIP = ("How many times its fabric's own stiffness against bending. 1 is th
              "in wide folds, 0.1 hangs softer")  # fmt: skip
 
 
-def panel(win, name: str) -> PropPanel:
+def panel(win, name: str, g=None) -> PropPanel:
+    """``g``: the garment as the caller found it (the command thread may take it off the scene meanwhile)."""
     from .main_window import ScrubSpinBox
 
-    panels = next(g for g in win.engine.scene.garments if g.name == name).panels
+    panels = (g or next(g for g in win.engine.scene.garments if g.name == name)).panels
     fabrics, stiff = {p.material for p in panels}, {p.stiffness for p in panels}
     box = PropPanel("Fabric")
     grid = QGridLayout()
@@ -59,11 +60,11 @@ def panel(win, name: str) -> PropPanel:
     return box
 
 
-def finish_panel(win, name: str) -> PropPanel:
+def finish_panel(win, name: str, g=None) -> PropPanel:
     """Solidify, Subdivision Surface and stitches, as final renders draw them."""
     from .main_window import ScrubSpinBox
 
-    g = next(g for g in win.engine.scene.garments if g.name == name)
+    g = g or next(g for g in win.engine.scene.garments if g.name == name)
     box = PropPanel("Final Render")
     grid = QGridLayout()
     grid.setHorizontalSpacing(8)
@@ -162,12 +163,12 @@ def finish_panel(win, name: str) -> PropPanel:
     return box
 
 
-def closures_panel(win, name: str) -> PropPanel | None:
+def closures_panel(win, name: str, g=None) -> PropPanel | None:
     """When the garment's buttons and zippers open and close, in frames of the shot. None: it has none."""
     from .main_window import ScrubSpinBox
 
     scene = win.engine.scene
-    g = next(g for g in scene.garments if g.name == name)
+    g = g or next(g for g in scene.garments if g.name == name)
     if not g.closures:
         return None
     fps = float(scene.settings.fps)

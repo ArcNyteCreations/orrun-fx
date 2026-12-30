@@ -14,6 +14,7 @@ import re
 from typing import Any
 
 from . import nodegraph as G
+from .nets import known
 
 BOX_COLOURS = ("none", "geometry", "objects", "solver", "field", "coupling", "amber", "red")  # node_look tints
 NOTE_COLOURS = ("paper", "amber", "cyan", "grey")
@@ -176,6 +177,7 @@ def paste_nodes(g: G.Graph, clip: dict, at: list[float] | None = None, net: str 
         raise G.GraphError("the clipboard has no nodes")
     if len(src) > 5000:
         raise G.GraphError("at most 5000 nodes at a time")
+    known(g.data, net)
     links = clip.get("links", [])
     if not isinstance(links, list) or not all(isinstance(e, dict) for e in links):
         raise G.GraphError("clipboard links are a list of wires")
@@ -466,6 +468,7 @@ def set_box(g: G.Graph, box: str | None, title: str | None, nodes: list | None, 
     if folded is not None:
         cur["folded"] = folded
     if net is not None:
+        known(g.data, net)
         cur["net"] = net
     cur = check_box(cur, g.nodes)
     if i is None:
@@ -504,6 +507,7 @@ def set_note(g: G.Graph, note: str | None, text: str | None, rect: list | None, 
     if colour is not None:
         cur["colour"] = colour
     if net is not None:
+        known(g.data, net)
         cur["net"] = net
     cur = check_note(cur)
     if i is None:

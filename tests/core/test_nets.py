@@ -157,11 +157,6 @@ def test_subnets_save_and_load(tmp_path):
     e2 = Engine()
     e2.load_scene(str(tmp_path / "s.orrun"))
     assert N.nets(e2.scene.graph)[sid]["label"] == "Lifted points"
-    bad = json.loads(json.dumps(raw))
-    bad["graph"]["nodes"]["sc"]["net"] = "nowhere"
-    (tmp_path / "bad.orrun").write_text(json.dumps(bad))
-    with pytest.raises(CommandError, match="nowhere"):
-        e2.load_scene(str(tmp_path / "bad.orrun"))
 
 
 def test_edit_an_asset_in_place_and_save_the_next_version(library):
@@ -264,3 +259,39 @@ def test_network_box_with_malformed_nodes_says_so(nodes):
     with pytest.raises(CommandError) as got:
         e.set_network_box(title="Bad", nodes=nodes)
     assert "internal error" not in str(got.value)
+
+
+def test_paste_into_a_subnet_that_was_deleted_is_refused():
+    """The artist pastes in the subnet they look at while its delete still waits (ui-stress seed 48914, 2026-12-30)."""
+    e = scene()
+    net = e.create_subnet(["sc"], "Points")["net"]
+    clip = e.copy_nodes(["g"])
+    e.delete_node(net)
+    before = json.dumps(e.scene.graph, sort_keys=True)
+    for ask in (lambda: e.paste_nodes(clip, net=net), lambda: e.set_network_box(nodes=["g"], net=net),
+                lambda: e.set_sticky_note(text="here", rect=[0, 0, 50, 50], net=net)):  # fmt: skip
+        with pytest.raises(CommandError, match="no subnet"):
+            ask()
+    assert json.dumps(e.scene.graph, sort_keys=True) == before
+
+
+def test_paste_into_a_subnet_stays_there():
+    e = scene()
+    net = e.create_subnet(["sc"], "Points")["net"]
+    new = e.paste_nodes(e.copy_nodes(["g"]), net=net)["pasted"]["g"]
+    assert e.scene.graph["nodes"][new]["net"] == net
+
+
+@pytest.mark.parametrize("others", [False, True])
+def test_a_scene_with_a_node_in_a_missing_subnet_opens(tmp_path, others):
+    e = scene()
+    if others:
+        e.create_subnet(["sc"], "Points")
+    e.save_scene(str(tmp_path / "a.orrun"))
+    data = json.loads((tmp_path / "a.orrun").read_text())
+    data["graph"]["nodes"]["g"]["net"] = "gone"
+    (tmp_path / "b.orrun").write_text(json.dumps(data))
+    other = Engine()
+    other.load_scene(str(tmp_path / "b.orrun"))
+    assert "net" not in other.scene.graph["nodes"]["g"]
+    assert set(other.scene.graph["nodes"]) == set(e.scene.graph["nodes"])
