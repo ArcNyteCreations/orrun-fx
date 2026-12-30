@@ -2,7 +2,7 @@
 import sys,time,copy,json,os,numpy as np,slangpy as spy; from concurrent.futures import ThreadPoolExecutor as TP
 import corner; from recipes import Recipes; from bricks import Tuned,App; from orrunrender.slang import renderer as RR; from orrunfx.core.field_nodes import view_bricks
 from orrunfx.unified import sdf_native as SN
-quick='quick' in sys.argv; W,H=(320,180) if quick else (1920,1080); REPS=3 if quick else 9; MANY=1 if quick else 6; say=lambda *a:print(*a,flush=True)
+quick='quick' in sys.argv; W,H=(1024,144) if quick else (2048,1080); REPS=3 if quick else 9; MANY=1 if quick else 6; say=lambda *a:print(*a,flush=True)
 C=corner.Corner(sys.argv[1]); dev=RR.make_device('vulkan'); say('card',dev.info.adapter_name,len(C.names),'shapes',len(C.which),'placed')
 def cam(e,look,fov):
     e=np.asarray(e,float); f=np.asarray(look,float)-e; f/=np.linalg.norm(f); r=np.cross(f,[0,0,1.]); r/=np.linalg.norm(r); u=np.cross(r,f); a=np.tan(np.radians(fov)/2); y,x=np.meshgrid((np.arange(H)+.5)/H*2-1,(np.arange(W)+.5)/W*2-1,indexing='ij'); d=f+a*(x[...,None]*r-y[...,None]*u*H/W); return np.tile(e,(W*H,1)),(d/np.linalg.norm(d,axis=2)[...,None]).reshape(-1,3)
@@ -27,7 +27,7 @@ for n,k in(sets[:1] if quick else sets):
 R0=sides['recipes, fine']; stores=None
 if 'nobricks' not in sys.argv:
     t=time.perf_counter(); cache=os.environ.get('BRICKS')
-    if cache: import pickle; stores=[pickle.load(open(f'{cache}/{n}.pkl','rb')) for n in C.names]
+    if cache: import pickle; import glob; b={}; [b.update(pickle.load(open(f,'rb'))) for f in glob.glob(cache+'/part*.pkl')]; stores=[b[n] for n in C.names]
     else:
         with TP(4) as p: stores=list(p.map(lambda i:view_bricks(C.fields[i],C.fine[i],True),range(len(C.names))))
     say('bricks: whole corner from nothing',round(time.perf_counter()-t,1),'s, bricks',sum(len(s.levels[0]) for s in stores)); sides['bricks, tuned']=T=Tuned(dev,stores,C.which,C.mats); say('bricks MB',round(T.bytes/1e6,1))
