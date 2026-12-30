@@ -155,7 +155,10 @@ def _small_lands(monkeypatch):
 def _coarse_water(monkeypatch):
     """The sim process gets water of 2 cm cells at the finest. A small tap brings its own 7.5 mm cells to a whole tank:
     2.3 million particles, and without a graphics card one frame of them takes five minutes and more, so a run that met
-    both got nothing done in ``settle``'s time (2026-12-25). What the window shows and edits stays as it is."""
+    both got nothing done in ``settle``'s time (2026-12-25). What the window shows and edits stays as it is.
+
+    Its frames are a quarter as long too: water with sand and metal sheets in one scene took over 20 minutes for one
+    frame there (seeds 48908, 49221, 2026-12-30), all of it small steps."""
     from orrunfx.core.livesim import SimProcess
 
     send = SimProcess._request
@@ -166,6 +169,8 @@ def _coarse_water(monkeypatch):
     def request(self, msg):
         if msg[0] == "load" and msg[1]:
             d = dict(msg[1])
+            if st := d.get("settings"):
+                d["settings"] = {**st, "fps": max(st["fps"], min(4.0 * st["fps"], 240.0))}
             d["liquid_bodies"] = [coarse(b) for b in d.get("liquid_bodies") or []]
             if graph := d.get("graph"):
                 d["graph"] = {**graph, "nodes": {n: {**v, "params": coarse(v["params"])} if v["type"] == "liquid_body" else v
@@ -3577,6 +3582,8 @@ def check_consistent(w):
         want = {(e["from"], e["out"], e["to"], e["in"]) for e in level["edges"]
                 if not NZ.is_zone_wire(e, {**shown_nodes, **{k: n for k, n in graph["nodes"].items()}})}
         assert edges == want, "wires out of step"
+    astray = {n["net"] for n in graph["nodes"].values() if n.get("net")} - set(graph.get("nets") or {})
+    assert not astray, f"nodes in subnets that are gone: {astray}"  # (validate doesn't look when no subnet is left)
     G.Graph(graph).validate()
     names = scene.object_names()
     assert len(names) == len(set(names)), f"duplicate object names {names}"

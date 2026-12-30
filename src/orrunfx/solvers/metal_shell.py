@@ -852,7 +852,7 @@ class MetalSheetSolver:
 
 def _hull_grid(planes: np.ndarray) -> np.ndarray:
     """A convex solid given by its planes n . p <= d as the solver's distance grid."""
-    from scipy.spatial import ConvexHull, HalfspaceIntersection
+    from scipy.spatial import ConvexHull, HalfspaceIntersection, QhullError
 
     from ..core.lp import linprog
     from ..solid.model import distance_grid
@@ -861,7 +861,10 @@ def _hull_grid(planes: np.ndarray) -> np.ndarray:
     A = np.hstack([planes[:, :3], np.linalg.norm(planes[:, :3], axis=1)[:, None]])
     inside = linprog([0, 0, 0, -1.0], A_ub=A, b_ub=planes[:, 3], bounds=[(None, None)] * 3 + [(0, None)]).x[:3]
     pts = HalfspaceIntersection(np.hstack([planes[:, :3], -planes[:, 3:]]).astype(float), inside).intersections
-    hull = ConvexHull(pts)
+    try:
+        hull = ConvexHull(pts)
+    except QhullError:  # corners a rounding error apart (a round solid's): joggled, Qhull always gets through
+        hull = ConvexHull(pts, qhull_options="QJ")
     tris = hull.simplices.copy()
     p = pts[tris]
     out = np.einsum("ij,ij->i", np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), hull.equations[:, :3]) < 0

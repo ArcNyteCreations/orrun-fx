@@ -716,9 +716,13 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
     def _adopt(self, scene: Scene, check: bool = True) -> None:
         """Make a scene's graph its source of truth, building one for scenes that have none. ``check=False`` skips
         validating a graph that was live before (an undo step's): validate walks every parameter."""
+        from . import nets as N
+
         if scene.graph is None:
             scene.graph = G.graph_from_scene(scene)
         try:
+            if check:
+                scene.graph = N.found(scene.graph)
             scene_view.sync(scene.graph, scene)
             g = G.Graph(scene.graph)
             if check:

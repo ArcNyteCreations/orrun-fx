@@ -81,6 +81,10 @@ def a_birch(app, win):
 
 
 def test_there_has_to_be_a_tree(app, win):
+    if win.edit_mode.mode == "plant":  # (the tests share the window, and run in any order)
+        win.edit_mode.set_mode("object")
+    win.send("new_scene")
+    done(app, win)
     assert not win.edit_mode.set_mode("plant") and win.edit_mode.mode == "object"
 
 

@@ -9765,10 +9765,11 @@ class MainWindow(QMainWindow):
     def _look_section(self, name: str, kind: str) -> None:
         if kind in look_panel.KINDS:
             self.params_layout.addWidget(put(look_panel.panel(self, name, look_panel.KINDS[kind]), "MATERIAL"))
-        if kind == "garment" and any(g.name == name and g.panels for g in self.engine.scene.garments):
-            self.params_layout.addWidget(put(fabric_panel.panel(self, name), "PHYSICS"))
-            self.params_layout.addWidget(put(fabric_panel.finish_panel(self, name), "MATERIAL"))
-            if (closures := fabric_panel.closures_panel(self, name)) is not None:
+        g = next((g for g in self.engine.scene.garments if g.name == name and g.panels), None) if kind == "garment" else None
+        if g is not None:
+            self.params_layout.addWidget(put(fabric_panel.panel(self, name, g), "PHYSICS"))
+            self.params_layout.addWidget(put(fabric_panel.finish_panel(self, name, g), "MATERIAL"))
+            if (closures := fabric_panel.closures_panel(self, name, g)) is not None:
                 self.params_layout.addWidget(put(closures, "PHYSICS"))
 
     def _fill_scene_props(self) -> None:
