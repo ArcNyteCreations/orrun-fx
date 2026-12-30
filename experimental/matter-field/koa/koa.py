@@ -29,7 +29,7 @@ class Koa:
         s.fill_s+=time.perf_counter()-t; return n
     def draw(s,k,W,H,n,look=0,raw=0.,eye=(.25,-.68,.56),at=(-.01,.0,.052),fov=35.5,seed=0,**kw):
         M,o=pose(k); e=np.asarray(eye,float); f=np.asarray(at,float)-e; dist=np.linalg.norm(f); f/=dist; r=np.cross(f,[0,0,1.]); r/=np.linalg.norm(r); u=np.cross(r,f); a=np.tan(np.radians(fov)/2); q=lambda v:[*map(float,v),0.]
-        v=dict(eye=q(e),fwd=q(f),right=q(r*a),up=q(u*a*H/W),bx=q(M[:,0]),by=q(M[:,1]),bz=q(M[:,2]),bo=q(o),win=q((-1.28,.94,.35)),wu=q((.66,.36,0)),wv=q((0,0,1.25)),w=W,h=H,frame=0,look=look,beta=.15,rough=.36,raw=float(raw),lens=.0035,focus=float(dist),curl=.27,room=.55,pad=0.); v.update(kw)
+        v=dict(eye=q(e),fwd=q(f),right=q(r*a),up=q(u*a*H/W),bx=q(M[:,0]),by=q(M[:,1]),bz=q(M[:,2]),bo=q(o),win=q((-1.3,-.55,.45)),wu=q((.05,.8,0)),wv=q((0,0,1.1)),w=W,h=H,frame=0,look=look,beta=.15,rough=.36,raw=float(raw),lens=.0035,focus=float(dist),curl=.27,room=.55,pad=0.); v.update(kw)
         film=s.dev.create_buffer(usage=BUF,data=np.zeros(W*H*4,np.float32).view(np.uint8))
         size=[(W+7)//8*8,(H+7)//8*8,1]; kw=dict(film=film) | (dict(table=s.table(),**s.b) if s.cards else {}); s.missed=0
         if s.cards:                                   # a few rounds to fill what this pose shows; they don't count for the picture
