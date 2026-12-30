@@ -1843,6 +1843,10 @@ class NodeView(QGraphicsView):
         shown = self.mapToScene(self.viewport().rect()).boundingRect()
         if r.width() > shown.width() or r.height() > shown.height():
             self.fitInView(r, Qt.AspectRatioMode.KeepAspectRatio)
+        # Qt centres a scene narrower than the view by itself, so in a small graph the node stayed at the side
+        room = self.mapToScene(self.viewport().rect()).boundingRect()
+        room.moveCenter(r.center())
+        self.setSceneRect(self.sceneRect().united(room))
         self.centerOn(r.center())
 
     def _on_selection(self) -> None:

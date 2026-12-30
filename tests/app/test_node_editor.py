@@ -256,9 +256,8 @@ def test_many_nodes_made_at_once_are_picked_once(app, window, monkeypatch):
     names = [f"ball{i}" for i in range(8)]
     for k in names:
         window._graph_edit("create_node", type="field_sphere", name=k)
-    end = time.monotonic() + 60
-    while names[-1] not in window.engine.scene.graph["nodes"] and time.monotonic() < end:
-        time.sleep(0.01)  # the window is busy with something else meanwhile, so the answers wait for it
+    # nothing pumped: the window is busy with something else meanwhile, so the answers wait for it
+    wait_until(lambda: names[-1] in window.engine.scene.graph["nodes"], 60)
     time.sleep(0.2)
     wait(app, lambda: not window.busy)
     assert window.selected_node == names[-1] and window.node_view.selected_nodes() == [names[-1]]
