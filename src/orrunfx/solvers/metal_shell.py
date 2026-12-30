@@ -854,11 +854,10 @@ def _hull_grid(planes: np.ndarray) -> np.ndarray:
     """A convex solid given by its planes n . p <= d as the solver's distance grid."""
     from scipy.spatial import ConvexHull, HalfspaceIntersection
 
+    from ..core.lp import linprog
     from ..solid.model import distance_grid
 
     # the point farthest inside, from which its corners can be found
-    from scipy.optimize import linprog
-
     A = np.hstack([planes[:, :3], np.linalg.norm(planes[:, :3], axis=1)[:, None]])
     inside = linprog([0, 0, 0, -1.0], A_ub=A, b_ub=planes[:, 3], bounds=[(None, None)] * 3 + [(0, None)]).x[:3]
     pts = HalfspaceIntersection(np.hstack([planes[:, :3], -planes[:, 3:]]).astype(float), inside).intersections

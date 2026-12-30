@@ -839,11 +839,11 @@ def a_window(r, w):
                 # card (nightly, 2026-12-27), so only half a second here, the menu's shortest
                 end, at = w.slider.maximum(), w.slider.value()
                 w.slider.blockSignals(True)
-                w.slider.setMaximum(min(end, 6))
+                w.slider.setRange(0, min(end, 6))
                 try:
                     w.effect_at_hits(r.choice(["sparks", "dust"]))
                 finally:
-                    w.slider.setMaximum(end)
+                    w.slider.setRange(0, end)
                     w.slider.setValue(at)
                     w.slider.blockSignals(False)
     elif op == "field_pick":  # F4: click a field surface (or nothing) to select the node that made it

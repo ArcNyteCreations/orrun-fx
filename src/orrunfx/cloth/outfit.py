@@ -755,7 +755,7 @@ LEG_BENDS = (1 / 3,)  # a leg's seams stay plain: bent harder they cut into the 
 def least_curve(need: Callable, long: float, end: float, bends: tuple[float, ...] = BENDS, start: float | None = None, least: float = 0.0) -> tuple[float, tuple[float, float], tuple[float, float]] | None:
     """The narrowest cubic that is nowhere narrower than ``need(v)``, from v = 0 up to ``long``, where it is ``end`` wide: how wide it
     starts (at least ``least``, at most ``start``), and the two points (width, v) that bend it. None: there is none."""
-    from scipy.optimize import linprog
+    from ..core.lp import linprog
 
     B = _cubic(np.linspace(0.0, 1.0, 40))
     best, found = np.inf, None
