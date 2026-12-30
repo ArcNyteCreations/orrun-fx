@@ -158,13 +158,16 @@ def _coarse_water(monkeypatch):
     both got nothing done in ``settle``'s time (2026-12-25). What the window shows and edits stays as it is.
 
     Its frames are a quarter as long too: water with sand and metal sheets in one scene took over 20 minutes for one
-    frame there (seeds 48901, 48908, 49221, 2026-12-30), all of it small steps, and still did with 3 cm cells."""
+    frame there (seeds 48901, 48908, 49221, 2026-12-30), all of it small steps, and still did with 3 cm cells.
+    With 5 cm cells a piece flying at hundreds of m/s still made 500 of them a frame, the default of Max Substeps
+    (seed 49409, the same day), so here a frame has at most 40."""
     from orrunfx.core.livesim import SimProcess
 
     send = SimProcess._request
 
     def coarse(b: dict) -> dict:
-        return {**b, "cell": max(b.get("cell") or 0.05, 0.05)}
+        return {**b, "cell": max(b.get("cell") or 0.05, 0.05), "most_steps": min(b.get("most_steps") or 40, 40),
+                "least_steps": min(b.get("least_steps") or 0, 40)}
 
     def request(self, msg):
         if msg[0] == "load" and msg[1]:

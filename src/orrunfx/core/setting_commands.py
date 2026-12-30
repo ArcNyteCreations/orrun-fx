@@ -155,7 +155,7 @@ class SettingCommands:
     def list_setting_presets(self, kind: str = "") -> dict:
         """The user's saved presets: name and kind ("lighting", or a node type such as "field_box"). ``kind``: only those."""
         rows = []
-        now = {old: k for k in G.NODE_TYPES for old in upgrade.names_of(k)[1:]}  # a folder from before a node type got a new name
+        now = {old: k for k in list(G.NODE_TYPES) for old in upgrade.names_of(k)[1:]}  # a folder from before a node type got a new name
         for d in sorted(presets_dir().glob("*")) if presets_dir().is_dir() else ():
             called = now.get(d.name, d.name)
             if d.is_dir() and (not kind or called == kind.replace(":", "-")):

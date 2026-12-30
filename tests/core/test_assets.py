@@ -161,3 +161,19 @@ def test_same_version_different_contents_is_refused():
     defn["help"] = "changed"
     with pytest.raises(AS.AssetError, match="new version"):
         AS.register(defn)
+
+
+def test_the_window_can_list_node_types_while_an_asset_loads(monkeypatch):
+    """The window's thread lists them while a scene that brings an asset opens on another (ui-stress seed 49409, 2026-12-30)."""
+    listed = G.NodeType.to_dict
+    monkeypatch.setattr(G, "NODE_TYPES", dict(G.NODE_TYPES))
+
+    def to_dict(self):
+        G.NODE_TYPES.setdefault("asset_loading_now", self)
+        return listed(self)
+
+    monkeypatch.setattr(G.NodeType, "to_dict", to_dict)
+    e = Engine()
+    known = set(G.NODE_TYPES)
+    assert set(e.describe_node_types()) == known
+    assert "asset_loading_now" in e.describe_node_types()

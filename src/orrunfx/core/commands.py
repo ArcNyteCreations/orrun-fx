@@ -2644,7 +2644,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
     @_guarded(mutates=False)
     def describe_node_types(self) -> dict:
         """Every node type: what it does, its inputs and outputs, and its parameters with limits and defaults."""
-        return {k: t.to_dict() for k, t in G.NODE_TYPES.items()}
+        return {k: t.to_dict() for k, t in list(G.NODE_TYPES.items())}  # (a scene being opened may add an asset)
 
     @_guarded(mutates=False)
     def describe_graph(self) -> dict:
@@ -3179,7 +3179,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         from . import assets as AS
 
         scene = [{"type": t, "label": G.NODE_TYPES[t].label, "versions": sorted(v)}
-                 for t, v in G.NODE_VERSIONS.items() if AS.is_asset(t)]
+                 for t, v in list(G.NODE_VERSIONS.items()) if AS.is_asset(t)]
         return {"scene": scene, "library": AS.library(), "folder": str(AS.library_dir())}
 
     @_guarded(mutates=False)

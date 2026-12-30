@@ -446,7 +446,7 @@ class MpmCore:
             self._alloc_pool(2 * self.cap)
             self._clear_table()  # the new hash starts empty (fresh memory is not EMPTY keys)
             self.grows += 1
-        self.max_speed = key_float(c[C_SPEED])
+        self.max_speed = key_float(c[C_SPEED]) if c[C_SPEED] else 0.0  # (0: nothing moved; the key of 0 is not a number)
         self.max_stiff = key_float(c[C_STIFF]) if c[C_STIFF] else 1.0
         self.substeps_run += k
         self.last_substeps = k
