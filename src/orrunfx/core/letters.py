@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -26,6 +27,7 @@ FAMILIES = {  # the app's own fonts by name (each with its licence beside it): r
 SLOPE, FAT = 0.2, 0.012  # what makes an italic and a bold where there is no font file for it: slant, and lines this much wider on each side
 MOST = 100_000  # letters in one text
 _faces: OrderedDict = OrderedDict()
+_reading = threading.RLock()  # fontTools reads a font's tables when they are first asked for, and only one thread may be at it
 
 
 class Face:
@@ -57,26 +59,30 @@ class Face:
 
     def ratio(self, i: int) -> float:
         """The first file's units to a line over file ``i``'s."""
-        first, own = (getattr(self.fonts[k]["head"], "unitsPerEm") for k in (0, i))  # noqa: B009  (fontTools makes it as it reads)
+        with _reading:
+            first, own = (getattr(self.fonts[k]["head"], "unitsPerEm") for k in (0, i))  # noqa: B009  (fontTools makes it as it reads)
         return first / own
 
     def width(self, ch: str) -> float:
         if ch in "\n\r":
             return 0.0
         i, g = self.find(" " if ch == "\t" else ch)
-        return float(self.sets[i][g].width) * self.unit * (4 if ch == "\t" else 1) * self.ratio(i)
+        with _reading:
+            wide = float(self.sets[i][g].width)
+        return wide * self.unit * (4 if ch == "\t" else 1) * self.ratio(i)
 
     def outline(self, ch: str, steps: int) -> list[np.ndarray]:
         """The letter's closed lines, (n, 2) each, with every bend cut into ``steps``."""
         if ch.isspace():
             return []
         key = (ch, steps)
-        if key not in self._outlines:
-            i, g = self.find(ch)
-            pen = _Flat(self.sets[i], steps)
-            self.sets[i][g].draw(pen)
-            s = self.unit * self.ratio(i)
-            self._outlines[key] = [np.asarray(c, float) * s for c in pen.done if len(c) > 2]
+        with _reading:
+            if key not in self._outlines:
+                i, g = self.find(ch)
+                pen = _Flat(self.sets[i], steps)
+                self.sets[i][g].draw(pen)
+                s = self.unit * self.ratio(i)
+                self._outlines[key] = [np.asarray(c, float) * s for c in pen.done if len(c) > 2]
         return self._outlines[key]
 
     def kern(self, a: str, b: str) -> float:
@@ -86,12 +92,13 @@ class Face:
         (i, l), (j, r) = self.find(a), self.find(b)
         if i != j:
             return 0.0
-        if self._pairs[i] is None:
-            self._pairs[i] = _pairs(self.fonts[i])
-        for look in self._pairs[i]:
-            v = look(l, r)
-            if v is not None:
-                return v * self.unit * self.ratio(i)
+        with _reading:
+            if self._pairs[i] is None:
+                self._pairs[i] = _pairs(self.fonts[i])
+            for look in self._pairs[i]:
+                v = look(l, r)
+                if v is not None:
+                    return v * self.unit * self.ratio(i)
         return 0.0
 
 
@@ -181,14 +188,15 @@ def face(path: str = "") -> Face:
         except OSError:
             raise GeometryError(f"there is no file {path!r}") from None
         key = (path, s.st_mtime_ns, s.st_size)
-    if key not in _faces:
-        try:
-            _faces[key] = Face(own if own is not None else [os.path.expanduser(path)])
-        except Exception as e:  # noqa: BLE001 - the font reader has many ways to fail on a bad file
-            raise GeometryError(f"can't read the font {path!r}: {e or type(e).__name__}") from None
-        while len(_faces) > 8:
-            _faces.popitem(last=False)
-    return _faces[key]
+    with _reading:
+        if key not in _faces:
+            try:
+                _faces[key] = Face(own if own is not None else [os.path.expanduser(path)])
+            except Exception as e:  # noqa: BLE001 - the font reader has many ways to fail on a bad file
+                raise GeometryError(f"can't read the font {path!r}: {e or type(e).__name__}") from None
+            while len(_faces) > 8:
+                _faces.popitem(last=False)
+        return _faces[key]
 
 
 @dataclass(frozen=True)

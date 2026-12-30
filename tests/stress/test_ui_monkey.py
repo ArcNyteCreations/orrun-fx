@@ -82,16 +82,36 @@ def pump(app, seconds=0.0):
         time.sleep(0.005)
 
 
-def settle(app, w, timeout=600, cancel_cooks=True):
+def settle(app, w, timeout=1200, cancel_cooks=True):
     # A hang detector, not a speed limit: ``timeout`` runs from the last thing that got done. Seeds share 4 CPUs on a
     # CI runner without a graphics card, where the 200 commands a session leaves behind take longer than any one
-    # limit (2026-12-25). A real hang still fails here, and says what the window was waiting for.
+    # limit (2026-12-25), and one snow solver compiled for over 600 s on a slow Windows machine
+    # (2026-12-29). A real hang still fails here, and says what the window was waiting for.
     # ``cancel_cooks``: a cook gets one frame, then is cancelled as with Esc. An edit with the playhead at frame 46 cooks
     # 46 frames again, each up to two minutes there, and every one counts as progress: 70 minutes in all (2026-12-27).
+    # "Effect Where Things Hit" plays the whole shot in one command: its frames count too, and it is cancelled the same way
+    # (without a graphics card, 72 frames of fire took over 600 s with nothing said, 2026-12-29).
+    looked: list[int] = []
+
+    def at(name, done, *_):
+        if name in ("effect_at_hits", "find_hits"):
+            looked.append(done)
+            if cancel_cooks and done > 0:
+                w.worker.stop_command(name)
+
+    w.worker.at.connect(at)
+    try:
+        _settle(app, w, timeout, cancel_cooks, looked)
+    finally:
+        w.worker.at.disconnect(at)
+    pump(app)
+
+
+def _settle(app, w, timeout, cancel_cooks, looked):
     end, last = time.time() + timeout, None
     while w.busy or w.pending:
         live = getattr(w.worker, "live", None)
-        now = (w.pending, getattr(w, "_work", None), w.log.count(), live.frame if live is not None else None)
+        now = (w.pending, getattr(w, "_work", None), w.log.count(), live.frame if live is not None else None, len(looked))
         if now != last:
             end, last = time.time() + timeout, now
         if time.time() >= end:
@@ -109,7 +129,6 @@ def settle(app, w, timeout=600, cancel_cooks=True):
             w.cancel_cook()
         app.processEvents()
         time.sleep(0.01)
-    pump(app)
 
 
 @pytest.fixture(autouse=True)

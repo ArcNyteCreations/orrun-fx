@@ -15,6 +15,8 @@ from typing import Any
 
 import numpy as np
 
+from . import progress
+
 STEPS = 4  # smaller steps a frame, along the arc
 SAMPLES = 700  # points on each thing
 MOST = 400  # hits kept: the hardest
@@ -191,7 +193,9 @@ def find(things: list[Thing], fps: float, of: str = "", against: str = "", least
     last: dict[tuple[int, int], tuple[float, float]] = {}
     found: list[tuple[Hit, float]] = []
     for f in range(F - 1):
+        progress.step(f"frame {f + 1} of {F - 1}", f + 1, F - 1)
         for a, b in pairs:
+            progress.check()
             over = min(max(0.004, 0.005 * min(a.size, b.size)), 0.05)
             sa, sb = where[id(a)][f:f + 2], where[id(b)][f:f + 2]
             # room for turning within the frame, and for going on as before
@@ -251,9 +255,13 @@ def play(scene, frames: int, nodes: tuple[str, ...] = ()) -> list[Thing]:
     bodies, cuts = [], []
     motion = Motion(scene)
     if any(b.solver == "rigid" for b in (*scene.rigid_boxes, *scene.breakables)) or people:
-        sim: Any = Simulation(scene)
+        try:
+            sim: Any = Simulation(scene)
+        except (TypeError, NotImplementedError) as e:  # a coupling these solvers can't have, as Play says it
+            raise ValueError(f"cannot build the simulation: {e}") from None
         r, person = sim.solvers.get("rigid"), sim.solvers.get("character")
         for f in range(frames + 1):
+            progress.step(f"frame {f} of {frames}", f, frames)
             if f:
                 sim.step()
             if r is not None:
@@ -320,11 +328,16 @@ def _shape(scene, node: str, frames: int, fps: float, motion, Places) -> Thing:
         return np.asarray(got.P, float), np.asarray(got.triangles()[0], np.int64)
 
     v, tri = mesh(0)
-    carried = np.stack([Places(data, scene, f, motion).carried(key) for f in range(frames + 1)])
+    ways = []
+    for f in range(frames + 1):
+        progress.check()
+        ways.append(Places(data, scene, f, motion).carried(key))
+    carried = np.stack(ways)
     if not moving:
         return Thing(node, v, tri, carried)
     pts = []
     for f in range(frames + 1):
+        progress.step(f"{node}, frame {f} of {frames}", f, frames)
         p, t = mesh(f) if f else (v, tri)
         if len(p) != len(v) or len(t) != len(tri):
             raise ValueError(f"{node!r} changes its mesh from frame to frame, so its points can't be followed; move it instead")

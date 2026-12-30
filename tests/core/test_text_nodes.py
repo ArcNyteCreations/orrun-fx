@@ -287,3 +287,27 @@ def test_bold_letters_are_as_large_as_the_bold_font_makes_them():
     a = I.real(cook("text_shape", {"text": "[b]Rag[/]"}, marks=True, font="Rajdhani")["geometry"])
     b = I.real(cook("text_shape", {"text": "Rag"}, font="Rajdhani Bold")["geometry"])
     close(np.asarray(a.P).max(0), np.asarray(b.P).max(0), 1e-6)  # (as in Blender, which sizes every font by its own box)
+
+
+def test_a_font_is_read_by_several_threads_at_once():
+    """fontTools reads tables late, and a second thread found them half read: 'classDefs' missing (UI stress seed 48301, 2026-12-29)."""
+    import sys
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    text = "AVATo Wave, LTYPE"
+    was = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        for name in ("Inter", "Cinzel", "EB Garamond", "Rajdhani") * 3:
+            f, start = L.Face(L.own_files(name)), Barrier(6)
+
+            def read(_, f=f, start=start):
+                start.wait()
+                return [f.kern(a, b) for a, b in zip(text, text[1:], strict=False)], [f.width(c) for c in text], [len(f.outline(c, 4)) for c in text]
+
+            with ThreadPoolExecutor(6) as pool:
+                got = list(pool.map(read, range(6)))
+            assert all(g == got[0] for g in got)
+    finally:
+        sys.setswitchinterval(was)

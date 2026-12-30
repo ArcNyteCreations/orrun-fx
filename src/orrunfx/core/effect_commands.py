@@ -7,6 +7,7 @@ from typing import Any
 
 from . import nets as N
 from . import nodegraph as G
+from . import progress
 from . import validate as V
 
 EFFECT_COMMANDS = ("list_effects", "create_effect", "effect_at_hits", "find_hits")
@@ -54,10 +55,13 @@ class EffectCommands:
         for k, v in (("of", of), ("against", against), ("seconds", seconds), ("least_speed", least_speed), ("again", again)):
             _check(spec[k].check, k, v)
         try:
-            things = H.play(self.scene, max(2, round(float(seconds) * float(self.scene.settings.fps))), (of, against))
-            if not things:
-                raise ValueError("nothing in the scene moves and is solid; name a mesh or field node, or add a box, a breakable or a character")
-            return H.find(things, float(self.scene.settings.fps), of, against, float(least_speed), float(again))
+            with progress.Steps(["Playing the shot", "Looking for hits"]) as steps:  # named, so the window offers Cancel
+                steps.next()
+                things = H.play(self.scene, max(2, round(float(seconds) * float(self.scene.settings.fps))), (of, against))
+                if not things:
+                    raise ValueError("nothing in the scene moves and is solid; name a mesh or field node, or add a box, a breakable or a character")
+                steps.next()
+                return H.find(things, float(self.scene.settings.fps), of, against, float(least_speed), float(again))
         except (ValueError, G.GraphError) as e:
             raise CommandError(str(e)) from None
 
