@@ -379,6 +379,8 @@ class MpmCore:
         if self.forced is not None:
             g += self.forced[0]
         speed = self.max_speed + (self.forced[1] if self.forced is not None else 0.0) + g * dt + max(self.box_speed, getattr(self, "_mesh_speed", 0.0) if self.n_tris else 0.0)
+        if not math.isfinite(speed):  # something broke down, and the frame's end says so: get there
+            speed = 0.0
         limit = min(CFL_WAVE * self.dx / max(wave, 1e-9), CFL_MOVE * self.dx / max(speed, 1e-9))
         return max(1, math.ceil(dt / limit - 1e-9))
 

@@ -47,7 +47,7 @@ static const uint LIQUID = 0u, SPRAY = 1u, DEAD = 2u;
 // counts[]
 static const int C_ACTIVE = 0, C_OVERFLOW = 1, C_PREV = 2, C_ITERS = 3, C_SPEED = 4, C_PMAX = 5, C_RMAX = 6,
                  C_LIQ = 7, C_GRID = 8, C_RESET = 12, C_CG = 16, C_CGT = 20, C_ONE = 24, C_UNCONV = 28,
-                 C_SPRAY = 29, C_DEAD = 30, C_VITERS = 31, C_EIGHTH = 32;
+                 C_SPRAY = 29, C_DEAD = 30, C_VITERS = 31, C_EIGHTH = 32, C_BROKEN = 36;
 
 static const int SACC = 14;    // int64 per cell: (volume, mass, momentum, volume / grain size) of faces x, y, z, then the
                                // cell's volume of porous and of solid material (all as shares of a cell)
@@ -2467,6 +2467,14 @@ void fl_g2p(uint3 t: SV_DispatchThreadID)
     }
     fl = drop ? SPRAY : LIQUID;
     if (was) ((Atomic<uint>*)(s.counts + C_SPRAY)).add(drop ? 1u : 0u);
+    // no water moves at 10 km/s: it broke down (a wreck thrown through it, 2026-12-30), and its speed would soon be
+    // infinite. It goes, and the step ends with that message (Liquid.nonfinite). Counted here, because a tap or the
+    // open sea may put new water in its place before then
+    if (!(dot(v, v) < 1.0e8) || !(dot(x, x) < 1.0e24))
+    {
+        x = asfloat(uint3(0x7fc00000u));
+        ((Atomic<uint>*)(s.counts + C_BROKEN)).add(1u);
+    }
     if (x.z < s.kill_z || any(isnan(x)))
     {
         fl = DEAD;
@@ -2679,7 +2687,7 @@ void fl_save(uint3 t: SV_DispatchThreadID)
     if (i == 0)
     {
         s.counts[C_OVERFLOW] = 0u; s.counts[C_SPEED] = 0u; s.counts[C_ITERS] = 0u; s.counts[C_UNCONV] = 0u; s.counts[C_VITERS] = 0u;
-        s.counts[C_SPRAY] = 0u; s.counts[C_DEAD] = 0u;
+        s.counts[C_SPRAY] = 0u; s.counts[C_DEAD] = 0u; s.counts[C_BROKEN] = 0u;
     }
     if (i >= s.n) return;
     float* b = s.saved + SAVED * i;

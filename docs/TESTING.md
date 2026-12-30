@@ -76,7 +76,7 @@ serial"` is the PR tier without the measured list.
 
 **Split over parallel runners** (GitHub Team, 60 concurrent jobs, Dec 14). On PRs the Linux and Windows tests
 run as 4 and 6 parts, in the merge queue as 8 and 16 (repository variables `CI_PR_SHARDS`, `CI_PR_WIN_SHARDS`,
-`CI_QUEUE_SHARDS`, `CI_QUEUE_WIN_SHARDS` override these; set them lower if the job cap drops again). On main and nightly Linux is 4 parts per Python
+`CI_QUEUE_SHARDS`, `CI_QUEUE_WIN_SHARDS` override these; set them lower if the job cap drops again). On main and nightly Linux is 8 parts per Python
 (`CI_MAIN_SHARDS`, 120-minute limit; the 3.13 parts record coverage and the test times, and the `linux-maps` job joins them,
 checks the coverage floor and writes the maps; a part that was cut off leaves the old impact map in place) and Windows is 12
 parts (`CI_MAIN_WIN_SHARDS`, 60-minute limit; it draws the graphics tests on the processor). Each part keeps whole

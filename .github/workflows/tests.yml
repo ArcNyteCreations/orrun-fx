@@ -68,7 +68,9 @@ jobs:
         env:
           PR_N: ${{ vars.CI_PR_SHARDS || '4' }}
           QUEUE_N: ${{ vars.CI_QUEUE_SHARDS || '8' }}
-          MAIN_N: ${{ vars.CI_MAIN_SHARDS || '4' }}
+          # The three test processes grow with each test file; at 4 parts they needed 17 to 19 GB on a 16 GB machine by the
+          # end, and a part lost its machine in each of four full runs (2026-12-30).
+          MAIN_N: ${{ vars.CI_MAIN_SHARDS || '8' }}
           # Windows draws the graphics tests on the processor too: with 6 parts, half were cut at 60 minutes (2026-12-25)
           PR_WIN_N: ${{ vars.CI_PR_WIN_SHARDS || '6' }}
           QUEUE_WIN_N: ${{ vars.CI_QUEUE_WIN_SHARDS || '16' }}
