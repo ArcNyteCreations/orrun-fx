@@ -72,6 +72,9 @@ bool find(float3 o, float3 d, float tmin, float tmax, bool within, bool any, out
 bool closest(float3 o, float3 d, float tmin, float tmax, bool within, out Met h) { return find(o, d, tmin, tmax, within, false, h); }
 #define EDGE(a, b) (4.0 * saturate(1.0 - dot(a, b)))
 #include "metal.slang"
+#if LOOK == 2
+#include "cards.slang"
+#endif
 struct Lamp { float4 a, b, e; };     // a: middle and size, b: the way it faces (w 1: a ball), e: its light
 struct Strip { float4 a, b, e; };    // a glowing rod from a to b, a.w thick
 struct V { float4 eye, fwd, right, up, sky; uint w, h, frame, bounces; uint nlamp, nstrip, npane, mode; };
@@ -160,13 +163,13 @@ float3 lit(float3 p, float3 g, Bsdf b, float3 v, inout uint r)
 }
 float3 path(float3 o, float3 d, inout uint r, out float rays)
 {
-    float3 w = 1.0, sum = 0; bool sharp = true, within = false; rays = 0;
+    float3 w = 1.0, sum = 0; bool sharp = true, within = false; rays = 0; float wide = 0.0, spread = view.up.w;    // how wide the ray has grown
     for (uint k = 0; k < view.bounces + 6; k++)
     {
         Met h; float t = 1.0e6; bool got = closest(o, d, 0.0, 1.0e6, within, h); rays += 1.0; if (got) t = h.t;
         float3 e = strip_light(o, d, t); if (any(e > 0.0)) { if (sharp) sum += w * e; break; }
         if (!got) { sum += w * view.sky.xyz; break; }
-        float3 p = o + d * h.t, g = h.n; Finish f = looks[look_of[h.inst]];
+        wide += h.t * spread; float3 p = o + d * h.t, g = h.n; Finish f = looks[look_of[h.inst]];
         if (f.d.w > 0.5)         // clear glass: bend or bounce
         {
             float eta = within ? 1.5 : 1.0 / 1.5; float3 n = dot(g, d) < 0.0 ? g : -g; float c = saturate(-dot(n, d)), s2 = eta * eta * (1.0 - c * c), F = 1.0;
@@ -175,11 +178,17 @@ float3 path(float3 o, float3 d, inout uint r, out float rays)
             sharp = true; continue;
         }
         if (dot(g, d) > 0.0) g = -g;
-        float3 v = -d; Surf s = surface(f, p, g, r); if (dot(s.n, v) < 0.02) s.n = normalize(s.n + v * (0.03 - dot(s.n, v))); Bsdf b = make(s, v);
+        float3 v = -d;
+#if LOOK == 2
+        Surf s = by_card(look_of[h.inst], p, g, wide, r);
+#else
+        Surf s = surface(f, p, g, r);
+#endif
+        if (dot(s.n, v) < 0.02) s.n = normalize(s.n + v * (0.03 - dot(s.n, v))); Bsdf b = make(s, v);
         sum += w * lit(p, g, b, v, r); rays += 1.0;
         float pdf; float3 l = pick(b, v, r); if (dot(l, g) <= 0.0) break;
         float3 c = bsdf(b, v, l, pdf); if (pdf <= 0.0) break;
-        w *= min(c / pdf, float3(8.0)); sharp = false; o = p + g * EPS; d = l;
+        w *= min(c / pdf, float3(8.0)); sharp = false; o = p + g * EPS; d = l; spread = max(spread, min(0.06 / sqrt(pdf), 0.05));
         if (k >= view.bounces) break;
         if (k > 2) { float q = min(max(w.x, max(w.y, w.z)), 0.95); if (rnd(r) >= q) break; w /= q; }
     }
