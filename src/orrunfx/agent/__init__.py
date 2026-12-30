@@ -210,7 +210,7 @@ def reference() -> str:
     out += ["## Node types", ""]
     from ..core import node_help
 
-    for t in NODE_TYPES.values():
+    for t in list(NODE_TYPES.values()):
         out += node_help.markdown(node_help.card(t.name))  # the editor's help card (F1), same source
         for k, spec in t.params.items():
             lim = f"{_num(spec.min)} to {_num(spec.max)}"
