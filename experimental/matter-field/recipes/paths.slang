@@ -38,8 +38,7 @@ bool out_of(uint c, float3 o, float3 d, float tmin, float tmax, out float t, out
 }
 #endif
 #if WHO == 2
-bool closest(float3 o, float3 d, float tmin, float tmax, bool within, out Met h) { let q = scene_query(o, d, tmin, tmax, 0); h.t = q.t; h.n = q.normal; h.inst = q.prim; return q.kind != 0; }
-bool anything(float3 o, float3 d, float tmin, float tmax) { return scene_query(o, d, tmin, tmax, 1).kind != 0; }
+bool find(float3 o, float3 d, float tmin, float tmax, bool within, bool any, out Met h) { let q = scene_query(o, d, tmin, tmax, any ? 1 : 0); h.t = q.t; h.n = q.normal; h.inst = q.prim; return q.kind != 0; }
 #else
 bool find(float3 o, float3 d, float tmin, float tmax, bool within, bool any, out Met h)
 {
@@ -69,9 +68,8 @@ bool find(float3 o, float3 d, float tmin, float tmax, bool within, bool any, out
     if (!any) h.n = normalize(mul((float3x3)bw, nn));
     return true;
 }
-bool closest(float3 o, float3 d, float tmin, float tmax, bool within, out Met h) { return find(o, d, tmin, tmax, within, false, h); }
-bool anything(float3 o, float3 d, float tmin, float tmax) { Met h; return find(o, d, tmin, tmax, false, true, h); }
 #endif
+bool closest(float3 o, float3 d, float tmin, float tmax, bool within, out Met h) { return find(o, d, tmin, tmax, within, false, h); }
 #define EDGE(a, b) (4.0 * saturate(1.0 - dot(a, b)))
 #include "metal.slang"
 struct Lamp { float4 a, b, e; };     // a: middle and size, b: the way it faces (w 1: a ball), e: its light
@@ -113,10 +111,14 @@ bool near_pane(float3 o, float3 d, float tmax)
 }
 float seen(float3 o, float3 d, float far)        // how much light comes through; glass lets it pass
 {
-    if (!anything(o, d, 0.0, far)) return 1.0;
-    if (!near_pane(o, d, far)) return 0.0;
-    float at = 0.0, w = 1.0;
-    for (int k = 0; k < 6; k++) { Met h; if (!closest(o, d, at, far, false, h)) return w; if (!is_glass(h.inst)) return 0.0; w *= 0.91; at = h.t + 2.0 * EPS; Met g; if (closest(o, d, at, far, true, g) && is_glass(g.inst)) at = g.t + 2.0 * EPS; }
+    float at = 0.0, w = 1.0; int mode = 0;       // 0: is anything there, 1: what is first, 2: the glass's far side
+    for (int k = 0; k < 10; k++)
+    {
+        Met h; bool got = find(o, d, at, far, mode == 2, mode == 0, h);
+        if (mode == 0) { if (!got) return 1.0; if (!near_pane(o, d, far)) return 0.0; mode = 1; }
+        else if (mode == 1) { if (!got) return w; if (!is_glass(h.inst)) return 0.0; w *= 0.91; at = h.t + 2.0 * EPS; mode = 2; }
+        else { if (got && is_glass(h.inst)) at = h.t + 2.0 * EPS; mode = 1; }
+    }
     return 0.0;
 }
 float3 strip_light(float3 o, float3 d, inout float t)         // a glowing rod in front of what the ray met
