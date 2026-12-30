@@ -70,6 +70,19 @@ def test_poured_sand_lands_and_resumes_the_same(vulkan):
     b.close()
 
 
+def test_sand_still_to_come_has_no_speed(vulkan):
+    """Its speed was not a number until the first grain fell (2026-12-30), and water beside it reads that."""
+    from orrunfx.core.simulation import Simulation
+
+    s = Scene()
+    s.mpm_domains.append(MpmDomain("dom", (-0.4, -0.4, 0.0), (0.4, 0.4, 0.6), cell=0.05))
+    s.mpm_bodies.append(MpmBody("heap", "sand", "cylinder", flow="inflow", start=1.0, lasts=0.4, **BOX))
+    a = Simulation(s)
+    a.step(1)
+    assert a.solvers["mpm"].c.max_speed == 0.0
+    a.close()
+
+
 def test_a_pour_is_a_node_that_saves_and_plays_its_keys(tmp_path):
     pytest.importorskip("slangpy")
     from orrunfx.core.commands import Engine
