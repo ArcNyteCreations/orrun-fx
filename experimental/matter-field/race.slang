@@ -198,6 +198,7 @@ float3 normal_of(Shape s, uint prim, Cand h)
     return normalize(p.n - gu * p.u - gv * p.v);
 }
 #endif
+#ifndef PATHS
 [shader("compute")] [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
@@ -223,3 +224,4 @@ void main(uint3 id : SV_DispatchThreadID)
 #endif
     hit[i] = float4(n, best.t);
 }
+#endif

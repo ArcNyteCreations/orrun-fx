@@ -165,6 +165,7 @@ bool test(uint c, float3 o, float3 d, float tmin, float tmax, out float t, out f
     for (int i = 0; i < 24; i++) { float m = 0.5 * (t + x); z = eval(k, e, o + d * m); if (z.w > 0.0) t = m; else { x = m; if (z.w > -NEAR) break; } }
     t = x; v = eval(k, e, o + d * t); nrm = v.xyz; return true;
 }
+#ifndef PATHS
 [shader("compute")] [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
@@ -195,3 +196,4 @@ void main(uint3 id : SV_DispatchThreadID)
 #endif
     hit[i] = float4(n, best);
 }
+#endif
