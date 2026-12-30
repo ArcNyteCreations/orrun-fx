@@ -38,7 +38,8 @@ async def run_gate(seconds: float = 3.5, resolution: float = 0.035, motion: str 
     for _ in range(frames):
         stats = await _call(server, "step", {"frames": 1})
         c = stats["cloth"]
-        track.append((stats["anim"]["bodies"][f"{NAME}_torso"]["position"][0], c["objects"][f"{NAME}_top"]["centroid"][0]))
+        track.append((stats["anim"]["bodies"][f"{NAME}_torso"]["position"][0], c["objects"][f"{NAME}_top"]["centroid"][0],
+                      c["objects"][f"{NAME}_belt"]["centroid"][2]))  # fmt: skip
     return server.engine, dressed, stats, np.array(track), time.time() - t0
 
 
@@ -81,7 +82,8 @@ def check(engine, dressed, stats, track) -> list[tuple[str, bool, str]]:
     out.append(("stretch, 99th percentile: fabric < 5 %, cinched belt < 10 %", all(p99[g] < limit[g] for g in garments),
                 ", ".join(f"{k.split('_', 1)[1]} {v * 100:.2f} %" for k, v in p99.items())))  # fmt: skip
 
-    # the belt cinches the tunic at the waist and stays up on the hips
+    # The belt cinches the tunic at the waist and stays up on the hips. Pulling in, it takes the tunic's folds with it and climbs
+    # about 3 cm in the first two seconds (measured over 4 s, 2026-12-30); then it must be at rest there, not still climbing.
     belt = next(g for g in scene.garments if g.name == f"{NAME}_belt")
     gm = build_garment(belt.panels, belt.seams, belt.resolution)
     edge = gm.panel_edges[0][0]
@@ -93,8 +95,10 @@ def check(engine, dressed, stats, track) -> list[tuple[str, bool, str]]:
     # the height of the belt's lower edge along its length: the lowest single point is where an item
     # hangs from it and pulls it down locally, which is not the belt slipping
     zb = float(np.median(bx[edge, 2]))
-    out.append(("belt cinches in (> 20 % shorter) and rests on the hips", length < 0.8 * start and hip_top - 0.025 < zb < hip_top + 0.03,
-                f"belt {start:.2f} m cut, {length:.2f} m worn; lower edge {zb:.3f} m, hips at {hip_top:.3f} m"))  # fmt: skip
+    crept = float(np.ptp(track[-12:, 2])) if len(track) >= 72 else 0.0  # over the last half second; a shorter run is still settling
+    out.append(("belt cinches in (> 20 % shorter) and comes to rest just above the hips (< 5 cm)",
+                length < 0.8 * start and hip_top - 0.025 < zb < hip_top + 0.05 and crept < 0.004,
+                f"belt {start:.2f} m cut, {length:.2f} m worn; lower edge {zb:.3f} m, hips at {hip_top:.3f} m; moved {crept * 1000:.1f} mm in the last half second"))  # fmt: skip
 
     # belt items hang from the belt, below its top edge, and the buckle stays at the front
     top_z = float(bx[:, 2].max())

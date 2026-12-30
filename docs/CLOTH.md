@@ -68,7 +68,7 @@ canteen, and a wool cloak")` builds the outfit in three steps:
    around a box mannequin in layers (skirt or trousers, then top, then belt, then cape), each rolled onto a cylinder
    or cone just clear of what is under it, and seams are oriented so the nearer ends sew together.
 3. **Sewing and wearing.** The sewing phase closes the seams, the belt shrinks across to cinch the top at the waist
-   and rests on the hips, the skirt's and trousers' waists are drawn onto the waist like a drawstring, the cape is
+   and comes to rest just above the hips, the skirt's and trousers' waists are drawn onto the waist like a drawstring, the cape is
    pinned along its top, and belt items hang from the belt: pouches and sheaths are tied to it, a canteen hangs on a
    short strap from a ring. A belt with a buckle is threaded through it like a real one: the buckle is a frame
    standing across the belt at the front, one end of the band is tied to its bar, and the band goes once round
