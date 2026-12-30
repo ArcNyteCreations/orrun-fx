@@ -26,8 +26,8 @@ def one(folder,who,look,quick):
 if __name__=='__main__':
     if len(sys.argv)>4: one(sys.argv[1],int(sys.argv[2]),int(sys.argv[3]),sys.argv[4]=='1'); os._exit(0)
     quick='quick' in sys.argv
-    for who in(0,1):
-        for look in(1,2):
+    for who in(0,) if 'cards' in sys.argv else (0,1):       # "cards": only recipes with cards, against pictures made before
+        for look in(2,) if 'cards' in sys.argv else (1,2):
             try: r=subprocess.run([sys.executable,__file__,sys.argv[1],str(who),str(look),str(int(quick))],capture_output=True,text=True,timeout=300); ok='RESULT' in r.stdout; print('\n'.join(l for l in r.stdout.splitlines() if l.startswith('RP')),'' if ok else 'failed: '+r.stderr[-600:],flush=True)
             except subprocess.TimeoutExpired: ok=False; say(NAMES[who],'took more than 5 minutes, stopped')
             if not ok: break
