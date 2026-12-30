@@ -73,6 +73,8 @@ def robot(w) -> dict:
     out: dict = {"tool": rm.tool}
     # a root bone: E, click the chest low, click it high
     key(vp, Qt.Key_E, label="E")
+    wait(w)  # the first E makes the model's Rig and Pose nodes, and the tool starts once they are there
+    assert rm.bone_placing
     click(vp, screen(rm, [0.0, -0.13, 1.14]), "click chest low")
     click(vp, screen(rm, [0.0, -0.13, 1.46]), "click chest high")
     wait(w)
