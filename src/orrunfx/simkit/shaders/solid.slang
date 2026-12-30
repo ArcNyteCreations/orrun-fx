@@ -706,6 +706,11 @@ void contact_term(Solid* s, float d, float3 n, float bw, float3 du, float r, flo
     else friction(mu * fsc, fn, n, du, s.eps_u, f, H);
 }
 
+// Row `k` of a buffer that ends after `count` rows, in a loop over them. lavapipe runs a load that is the same for every lane even
+// with no lane left, so the loop's last look goes one row past the end, and where the next page is not mapped the app went down
+// (48 pieces of a wall at a metal sheet, 2026-12-29).
+int upto(int k, int count) { return max(min(k, count - 1), 0); }  // (no rows: the one that every buffer has)
+
 // A field part (S_FIELD row): its signed distance (minus its skin) and outward normal from its bricks, inside the
 // own-frame box of its stored band (outside: never touched).
 float part_sdf(Solid* s, float* sh, float3 p, out float3 n)
@@ -728,7 +733,7 @@ void part_contact(Solid* s, int v, float3 x, float3 dx, inout float3 f, inout fl
 {
     for (int k = 0; k < s.n_part; k++)
     {
-        float* sh = s.part + SHAPE * k;
+        float* sh = s.part + SHAPE * upto(k, s.n_part);
         float3 n;
         float d = part_sdf(s, sh, x, n);
         if (d < keeps(s, v)) contact_term(s, d, n, 1.0, dx - shape_vel(sh, x) * pc.h, keeps(s, v), sh[17] >= 0.0 ? sh[17] : s.mu, f, H);
@@ -740,7 +745,7 @@ float part_contact_energy(Solid* s, int v, float3 x, float3 dx, float3 moved, fl
     float e = 0.0;
     for (int k = 0; k < s.n_part; k++)
     {
-        float* sh = s.part + SHAPE * k;
+        float* sh = s.part + SHAPE * upto(k, s.n_part);
         float3 n;
         float d = part_sdf(s, sh, x, n);
         if (d < keeps(s, v)) e += pair_energy(s, d, n, dx - shape_vel(sh, x) * h, moved, keeps(s, v), (sh[17] >= 0.0 ? sh[17] : s.mu) * s.fric[v]);
@@ -2554,7 +2559,7 @@ void nt_sum(uint3 tid: SV_DispatchThreadID)
     float t = 0.0;
     for (int g = 0; g < groups; g++) t += s.partial[g];
     int op = pc.iter;
-    if (op != 5) for (int b = 0; b < s.n_ride; b++) t += s.rb[RB * b + RB_DOT];  // (nt_left looks at the cloth alone)
+    if (op != 5) for (int b = 0; b < s.n_ride; b++) t += s.rb[RB * upto(b, s.n_ride) + RB_DOT];  // (nt_left looks at the cloth alone)
     if (op == 0)                                                            // r.z at the start, CG running
     {
         s.scal[0] = t; s.scal[5] = t; s.scal[10] = 0.0;
@@ -2727,7 +2732,7 @@ void nt_co_solve(uint3 tid: SV_DispatchThreadID)
     Solid* s = pc.s;
     float* row = s.co_inv + pc.count * i;
     float t = 0.0;
-    for (int j = 0; j < pc.count; j++) t += row[j] * s.co_r[j];
+    for (int j = 0; j < pc.count; j++) t += row[j] * s.co_r[upto(j, pc.count)];
     s.co_z[i] = t;
 }
 
@@ -3238,7 +3243,7 @@ void sample_contact(Solid* s, int bi, float3 x, float3 dx, inout float3 f, inout
         contact_term(s, dm, nm, 1.0, dx - vm * pc.h, s.radius, mm, f, H);
     for (int k = 0; k < s.n_shape; k++)
     {
-        float* sh = s.shape + SHAPE * (2 * s.n_shape + k);
+        float* sh = s.shape + SHAPE * (2 * s.n_shape + upto(k, s.n_shape));
         if (int(sh[19]) == 2 + bi) continue;
         float3 n;
         float d = shape_sdf(s, sh, x, n);
@@ -3255,7 +3260,7 @@ float sample_energy(Solid* s, int bi, float3 x, float3 dx, float3 moved)
         e += pair_energy(s, dm, nm, dx - vm * pc.h, moved, s.radius, mm);
     for (int k = 0; k < s.n_shape; k++)
     {
-        float* sh = s.shape + SHAPE * (2 * s.n_shape + k);
+        float* sh = s.shape + SHAPE * (2 * s.n_shape + upto(k, s.n_shape));
         if (int(sh[19]) == 2 + bi) continue;
         float3 n;
         float d = shape_sdf(s, sh, x, n);
